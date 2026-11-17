@@ -74,6 +74,10 @@ Offscreen rendering requires Vulkan and the host's graphics environment. Set `DI
 
 Set `base_url` to the API root, such as a provider's `/v1` endpoint; the client appends `/chat/completions`. The model must support images and structured actions. Select `json_schema` or `tool_call` for `response_mode`, and place supported inference options in `parameters`.
 
+For providers supporting `prompt_cache_key`, set a stable value in `agent.parameters`. `build_map.py status --run ...` reports completed HTTP calls and provider-reported token usage.
+
+The runner waits locally after polling a finite job and resumes the agent when it finishes. Polling a service returns its current status.
+
 All three roles can share an endpoint or use per-role overrides.
 
 To change API settings, stop the foreground runner and run:

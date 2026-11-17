@@ -1,6 +1,7 @@
 """Persistent construction workflow with mailbox and HTTP agent providers."""
 from __future__ import annotations
 
+from copy import deepcopy
 import json
 import os
 from pathlib import Path
@@ -160,6 +161,68 @@ class CityWorkflow:
         self.state.setdefault("role_recent", {}).setdefault(self.role(), []).append(item)
         self.state["role_recent"][self.role()] = self.state["role_recent"][self.role()][-12:]
 
+    def prompt_events(self, role):
+        """Keep recent evidence and reference saved write bodies."""
+        events = deepcopy(self.state.get("role_recent", {}).get(role, []))
+        results = {item["request_id"]: item.get("result", {}) for item in events
+                   if item["kind"] == "action_result" and "request_id" in item}
+        for item in events:
+            action = item.get("action", {})
+            if item["kind"] != "agent_action" or action.get("tool") != "write":
+                continue
+            try:
+                arguments = json.loads(action.get("arguments_json", "{}"))
+            except json.JSONDecodeError:
+                continue
+            if (not isinstance(arguments, dict) or not isinstance(arguments.get("text"), str)
+                    or len(arguments["text"]) < 1024):
+                continue
+            summary = {key: value for key, value in arguments.items() if key != "text"}
+            summary["text_characters"] = len(arguments["text"])
+            edit = results.get(item["request_id"], {}).get("edit_record")
+            if edit:
+                summary["text_file"] = str(Path(edit) / "after.txt")
+            action.pop("arguments_json")
+            action["arguments_summary"] = summary
+            item["action_file"] = str(self.directory / "actions" / (item["request_id"] + ".json"))
+        seen = {}
+        for item in reversed(events):
+            result = item.get("result")
+            if not isinstance(result, dict):
+                continue
+            for field in ("text", "log_tail"):
+                text = result.get(field)
+                if not isinstance(text, str) or len(text) < 512:
+                    continue
+                key = (field, result.get("path"), result.get("job_id"),
+                       result.get("start_line"), result.get("start_byte"), text)
+                if key in seen:
+                    result.pop(field)
+                    result[field + "_in_request"] = seen[key]
+                else:
+                    seen[key] = item.get("request_id")
+        return events
+
+    def api_usage(self):
+        """Sum provider-reported usage from saved HTTP responses."""
+        totals = dict(completed_calls=0, usage_reported_calls=0, cache_reported_calls=0,
+                      prompt_tokens=0, completion_tokens=0, cached_prompt_tokens=0)
+        for path in (self.directory / "responses").glob("*.json"):
+            response = read_json(path)
+            if response.get("metadata", {}).get("transport") != "chat_completions":
+                continue
+            totals["completed_calls"] += 1
+            usage = response.get("raw_response", {}).get("usage") or {}
+            if "prompt_tokens" in usage and "completion_tokens" in usage:
+                totals["usage_reported_calls"] += 1
+                totals["prompt_tokens"] += usage["prompt_tokens"]
+                totals["completion_tokens"] += usage["completion_tokens"]
+            details = usage.get("prompt_tokens_details") or {}
+            if "cached_tokens" in details:
+                totals["cache_reported_calls"] += 1
+                totals["cached_prompt_tokens"] += details["cached_tokens"]
+        return totals
+
     def path(self, value):
         path = Path(value)
         return path.resolve() if path.is_absolute() else (self.workspace / path).resolve()
@@ -198,24 +261,26 @@ class CityWorkflow:
         packet = {
             "task": self.config["task"], "run_id": self.config["run_id"],
             "run_directory": str(self.directory),
-            "role": role, "stage": stage, "revision": self.state["revision"],
+            "role": role,
             "role_session": f"{self.config['run_id']}/{role}",
             "environment": self.config,
-            "required_artifacts_to_advance": sorted(self.required_artifacts(stage)),
             "enabled_stages": self.stages(),
-            "artifacts": self.state["artifacts"], "completed_stages": self.state["completed_stages"],
-            "feedback": self.state["feedback"], "recent_events": self.state.get("role_recent", {}).get(role, []),
-            "prior_revision_manifests": [str(p) for p in sorted((self.directory / "revisions").glob("*.json"))],
-            "external_instructions": self.state.get("external_instructions", []),
             "tool_reference": TOOL_REFERENCE,
             "instruction_files": [str(path) for path in instruction_files],
             "recipe": "configs/workflows/instructions/construction.md",
             "tool_catalog": "configs/workflows/city_tools.json",
             "full_event_log": str(self.directory / "events.jsonl"),
-            "jobs": self.job_index(),
             "job_directory": str(self.directory / "jobs"),
+            "stage": stage, "revision": self.state["revision"],
+            "required_artifacts_to_advance": sorted(self.required_artifacts(stage)),
+            "artifacts": self.state["artifacts"], "completed_stages": self.state["completed_stages"],
+            "feedback": self.state["feedback"],
+            "prior_revision_manifests": [str(p) for p in sorted((self.directory / "revisions").glob("*.json"))],
+            "external_instructions": self.state.get("external_instructions", []),
+            "jobs": self.job_index(),
+            "recent_events": self.prompt_events(role),
         }
-        content = [{"type": "text", "text": json.dumps(packet, ensure_ascii=False)}]
+        content = [{"type": "text", "text": json.dumps(packet, ensure_ascii=False, separators=(",", ":"))}]
         # Image requests originate in the tool loop and are delivered to both providers.
         for item in self.state.pop("next_images", []):
             content.append({"type": "image_file", "path": item, "detail": "high"})
@@ -375,14 +440,16 @@ class CityWorkflow:
             result = job / "result.json"
             while not result.exists() and time.monotonic() < until:
                 time.sleep(.2)
-            log = job / "output.log"
-            tail = ""
-            if log.exists():
-                with log.open("rb") as stream:
-                    stream.seek(max(0, log.stat().st_size - 14000))
-                    tail = stream.read().decode(errors="replace")
-            return {"job_id": args["job_id"], "status": "finished" if result.exists() else "running",
-                    "result": read_json(result) if result.exists() else None, "log_tail": tail}
+            snapshot = self.job_snapshot(args["job_id"])
+            if (snapshot["status"] == "running" and args.get("wait_for_completion", True)
+                    and not read_json(job / "spec.json").get("service")):
+                timeout = float(args.get("timeout_seconds", 0))
+                self.state["waiting_job"] = {
+                    "job_id": args["job_id"], "request_id": self.state["pending_request"],
+                    "deadline": time.time() + timeout if timeout > 0 else None,
+                }
+                snapshot["waiting_for_completion"] = True
+            return snapshot
         if name == "stop":
             identity = args["job_id"]
             if identity not in self.state["jobs"]:
@@ -405,6 +472,55 @@ class CityWorkflow:
             write_json(folder / "result.json", result)
             return result
         raise ValueError(f"Unknown tool: {name}")
+
+    def job_snapshot(self, identity):
+        folder = self.directory / "jobs" / identity
+        result = folder / "result.json"
+        log = folder / "output.log"
+        tail = ""
+        if log.exists():
+            with log.open("rb") as stream:
+                stream.seek(max(0, log.stat().st_size - 14000))
+                tail = stream.read().decode(errors="replace")
+        finished = result.exists()
+        process = self._workers.get(identity)
+        if finished and process is not None and process.poll() is not None:
+            self._workers.pop(identity)
+        return {"job_id": identity, "status": "finished" if finished else "running",
+                "result": read_json(result) if finished else None,
+                "log": str(log), "log_tail": tail}
+
+    def resume_wait(self):
+        """Resume the agent when a job finishes or reaches its requested checkpoint."""
+        waiting = self.state["waiting_job"]
+        identity = waiting["job_id"]
+        folder = self.directory / "jobs" / identity
+        outcome = None
+        if (folder / "result.json").exists():
+            outcome = "finished"
+        elif waiting.get("deadline") and time.time() >= waiting["deadline"]:
+            outcome = "timeout"
+        elif (folder / "worker.json").exists():
+            process = self._workers.get(identity)
+            if process is not None:
+                if process.poll() is not None:
+                    outcome = "worker_exited"
+            else:
+                try:
+                    os.kill(read_json(folder / "worker.json")["pid"], 0)
+                except ProcessLookupError:
+                    outcome = "worker_exited"
+        if outcome is None:
+            return False
+        snapshot = self.job_snapshot(identity)
+        snapshot["wait_outcome"] = outcome
+        if outcome == "worker_exited":
+            snapshot["error"] = "Worker exited without a result; inspect the worker log and stop remaining job processes."
+            snapshot["worker_log"] = str(folder / "worker.log")
+        self.event("job_result", {"request_id": waiting["request_id"], "result": snapshot})
+        self.state.pop("waiting_job")
+        self.save()
+        return True
 
     def start_job(self, args):
         identity = f"job-{self.state['sequence']:05d}"
@@ -468,7 +584,9 @@ TOOL_REFERENCE = {
     "run": {"argv": ["executable", "arguments"], "cwd": ".", "resource": "configured slot",
             "env": {}, "service": False, "cpu_only": False,
             "purpose": "which construction or measurement this performs"},
-    "poll": {"job_id": "job-00001", "wait_seconds": 20},
+    "poll": {"job_id": "job-00001", "wait_seconds": 20,
+             "wait_for_completion": True, "timeout_seconds": 0,
+             "description": "Wait locally for a finite job to finish; timeout_seconds sets an optional checkpoint. Set wait_for_completion=false for an intermediate snapshot. Service jobs always return a snapshot."},
     "stop": {"job_id": "job-00001", "reason": "stop this workflow's server or unsuccessful job"},
 }
 

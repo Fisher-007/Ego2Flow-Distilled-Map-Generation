@@ -35,8 +35,11 @@ to route-following checks. Use dynamic_policy and the framework's policy interfa
 model adapter requires user input. Model and adapter settings remain those supplied
 in the run configuration. Post-construction paired evaluation uses test_map.py.
 
-The run tool launches tracked asynchronous jobs. Poll their exit status and logs;
-reuse existing jobs after a restart. Use the configured resource slots, executable
+The run tool launches tracked asynchronous jobs. Use poll to await a finite job;
+the runner waits locally until completion and then returns its exit status and logs.
+Set timeout_seconds for a timed inspection or wait_for_completion=false for an
+intermediate snapshot. Service jobs return snapshots while they remain running.
+Reuse existing jobs after a restart. Use the configured resource slots, executable
 paths, private CARLA project, and runtime directories. Launch CARLA with
 service=true and use that slot for its measurements. Run GPU-heavy generation and
 rendering sequentially. Stop the run's services after use. Generated files and code
@@ -52,9 +55,10 @@ and relevant output files for each construction or review decision.
 
 Construction, static review, and dynamic review have separate contexts. role_session
 identifies a role throughout the run. Each role receives its own recent tool results
-plus shared artifacts, findings, revision, and jobs. Retrieve older evidence from
-saved artifacts as needed. Reviewers perform measurements and write reports;
-construction implements map and tool corrections returned through feedback.
+plus shared artifacts, findings, revision, and jobs. Long write bodies use file
+references; repeated read or log text refers to its latest occurrence. Retrieve
+older evidence from saved artifacts as needed. Reviewers perform measurements and
+write reports; construction implements map and tool corrections returned through feedback.
 
 advance registers existing named stage artifacts. feedback supplies the observed
 location or source ID, evidence, and requested change, then returns to the earliest

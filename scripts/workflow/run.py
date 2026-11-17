@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import time
 
 from map_generation.city_workflow import CityWorkflow, read_json, run_worker, write_json
 
@@ -53,16 +54,31 @@ def _main(stack):
         print(json.dumps({"status": workflow.state["status"], "stage": workflow.state["stage"]}))
         return
     if args.action in ("init", "status"):
-        print(json.dumps({k: workflow.state[k] for k in ("status", "stage", "revision", "pending_request")}, indent=2))
+        status = {k: workflow.state[k] for k in ("status", "stage", "revision", "pending_request")}
+        status.update(waiting_job=workflow.state.get("waiting_job"), api_usage=workflow.api_usage())
+        print(json.dumps(status, indent=2))
         return
     lock = stack.enter_context((workflow.directory / "runner.lock").open("w"))
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     workflow = CityWorkflow(args.run)
     from map_generation.agent_provider import FileMailboxProvider, OpenAICompatibleProvider, ResponsePending, ProviderError, AgentResponse
     actions = 0
+    last_wait_report = None
     while workflow.state["status"] == "running":
         if args.max_actions and actions >= args.max_actions:
             break
+        if workflow.state.get("waiting_job"):
+            if workflow.resume_wait():
+                continue
+            now = time.monotonic()
+            if last_wait_report is None or now - last_wait_report >= 60:
+                identity = workflow.state["waiting_job"]["job_id"]
+                print(json.dumps({"status": "waiting_for_job", "job_id": identity,
+                                  "log": str(workflow.directory / "jobs" / identity / "output.log")}), flush=True)
+                last_wait_report = now
+            time.sleep(1)
+            continue
+        last_wait_report = None
         request = workflow.request()
         setting = workflow.agent_settings()
         if setting["provider"] == "mailbox":
@@ -89,7 +105,8 @@ def _main(stack):
         workflow.apply(response.action, request.request_id)
         actions += 1
     print(json.dumps({"status": workflow.state["status"], "stage": workflow.state["stage"],
-                      "revision": workflow.state["revision"]}))
+                      "revision": workflow.state["revision"],
+                      "waiting_job": workflow.state.get("waiting_job")}))
 
 
 def main():
