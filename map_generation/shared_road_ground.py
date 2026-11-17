@@ -155,7 +155,7 @@ def remove_cut_boundary_residue(mesh, domain, tolerance_m=2*BOOLEAN_GRID_M):
     longest=np.linalg.norm(xy-np.roll(xy,1,axis=1),axis=2).max(1)
     candidates=np.flatnonzero(area2<tolerance_m*longest)
     if not len(candidates):return mesh
-    distance=shapely.distance(shapely.points(xy[candidates].reshape(-1,2)),domain.boundary).reshape(-1,3)
+    distance=shapely.distance(shapely.points(xy[candidates].reshape(-1,2)),domain).reshape(-1,3)
     removed=candidates[(distance<=tolerance_m).all(1)]
     if not len(removed):return mesh
     keep=np.ones(len(tri),bool);keep[removed]=False
@@ -266,7 +266,19 @@ def realize_shared_ground(roads, selections, spacing_m=.5, workers=1):
                 domain=shapely.set_precision(domain,0).union(closed)
             else:
                 domain=domain.union(closed).intersection(region).difference(fine_domain)
-        # Extract polygonal road area before establishing height anchors.
+        contact_domain=domain
+        reviewed_regions=selection.get('reviewed_surface_regions',[])
+        if reviewed_regions:
+            # Source-observed pavement can extend beyond a morphological gap
+            # closure. Its explicit same-layer footprint shares this solve,
+            # while observed/fixed support and the selected cut stay intact.
+            reviewed=shapely.union_all([shapely.Polygon(
+                item['polygon_xy_m'],item.get('holes_xy_m',[])) for item in reviewed_regions])
+            reviewed=reviewed.intersection(region).difference(fine_domain)
+            domain=shapely.set_precision(domain,0).union(reviewed)
+        # Closing a narrow gap and clipping its ends can leave contact lines
+        # beside the road polygons. GeometryCollection.boundary is undefined;
+        # retain the actual area before establishing the fixed height anchors.
         parts=shapely.get_parts(domain)
         domain=shapely.union_all(parts[shapely.area(parts)>0])
         if domain.is_empty:
@@ -293,7 +305,7 @@ def realize_shared_ground(roads, selections, spacing_m=.5, workers=1):
         xy,faces=triangulate_domain(domain,spacing_m)
         support=np.concatenate([tri,fine_tri])
         support_tree=shapely.STRtree(shapely.polygons(support[:,:,:2]))
-        if gap:
+        if gap or reviewed_regions:
             covered=np.zeros(len(xy),dtype=bool)
             covered[support_tree.query(shapely.points(xy),predicate='dwithin',distance=2*BOOLEAN_GRID_M)[0]]=True
             z=np.empty(len(xy))
@@ -410,7 +422,7 @@ def realize_shared_ground(roads, selections, spacing_m=.5, workers=1):
             if clipped['faces']:by_id[m['id']]=clipped
             else:del by_id[m['id']]
         key='inferred_shared_ground_'+str(index)
-        while key in by_id or key in originals:key+='_' # Preserve existing support identities.
+        while key in by_id or key in originals:key+='_' # Preserve earlier reviewed support identities.
         by_id[key]=dict(id=key,kind='inferred_shared_road_ground',source_lane_id=key,
             source_lane_ids=sorted({source for m in mutable
                 for source in (m.get('source_lane_ids')or [m.get('source_lane_id')])if source}),
@@ -428,7 +440,8 @@ def realize_shared_ground(roads, selections, spacing_m=.5, workers=1):
             redundant_observed_overlap_removed_m2=actual_observed_overlap.area,
             redundant_retained_support_overlap_removed_m2=retained_observed_overlap.area-actual_observed_overlap.area,
             max_height_change_m=float(abs(z-before).max()),source_xy_coverage_area_error_m2=abs(shapely.area(shapely.polygons(vertices[faces][:,:,:2])).sum()-domain.area),
-            source_contact_gap_fill_area_m2=domain.difference(source_domain).area,
+            source_contact_gap_fill_area_m2=contact_domain.difference(source_domain).area,
+            reviewed_surface_addition_area_m2=domain.difference(contact_domain).area,
             boundary_condition=selection.get('boundary_condition','entire_perimeter'),
             source_gradient_reference=gradient_reference,source_height_profile_count=len(profiles),height_solver=solver,height_energy=selection.get('height_energy','edge_graph'),
             source_height_profile_scope='Joint soft inferred heights on the reviewed floor; observed AV2, explicitly retained support contacts and selected perimeter remain fixed.',

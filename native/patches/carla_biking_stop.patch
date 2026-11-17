@@ -1,0 +1,39 @@
+--- a/Unreal/CarlaUE4/Plugins/Carla/Source/Carla/Traffic/StopSignComponent.cpp
++++ b/Unreal/CarlaUE4/Plugins/Carla/Source/Carla/Traffic/StopSignComponent.cpp
+@@ -23,6 +23,25 @@
+   const double epsilon = 0.00001;
+ 
+   auto References = GetAllReferencesToThisSignal(Map);
++  // The base sign lookup visits Driving roads only. Include source references
++  // on bicycle-only roads for STOP signs, retaining other sign lookup behavior.
++  TSet<cr::RoadId> ExploredStopRoads;
++  for (const auto &Reference : References)
++  {
++    ExploredStopRoads.Add(Reference.first);
++  }
++  for (const auto &Waypoint : Map.GenerateWaypointsOnRoadEntries(cr::Lane::LaneType::Biking))
++  {
++    if (ExploredStopRoads.Contains(Waypoint.road_id))
++      continue;
++    ExploredStopRoads.Add(Waypoint.road_id);
++    const auto SignalReferences = Map.GetLane(Waypoint).GetRoad()->GetInfos<cre::RoadInfoSignal>();
++    for (const auto *SignalReference : SignalReferences)
++    {
++      if (FString(SignalReference->GetSignalId().c_str()) == GetSignId())
++        References.Add({Waypoint.road_id, SignalReference});
++    }
++  }
+ 
+   for (auto& Reference : References)
+   {
+@@ -40,7 +59,9 @@
+         auto signal_waypoint = Map.GetWaypoint(
+             RoadId, lane, SignalReference->GetS()).get();
+ 
+-        if(Map.GetLane(signal_waypoint).GetType() != cr::Lane::LaneType::Driving)
++        const auto SignalLaneType = Map.GetLane(signal_waypoint).GetType();
++        if(SignalLaneType != cr::Lane::LaneType::Driving &&
++           SignalLaneType != cr::Lane::LaneType::Biking)
+           continue;
+ 
+         auto box_waypoint = signal_waypoint;

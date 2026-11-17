@@ -26,6 +26,13 @@ SOFTWARE_KEYS = (
     'cosmos_python', 'cosmos_model', 'cosmos_guardrail_root',
     'blender', 'netconvert', 'sumo_home', 'ffmpeg', 'carla_root', 'ue_root',
 )
+NATIVE_PATCHES = (
+    'carla_generic_mesh_sensor_trace.patch',
+    'carla_generic_mesh_distance_field_lighting.patch',
+    'carla_saved_signal_triggers.patch',
+    'carla_reviewed_signal_station.patch',
+    'carla_biking_stop.patch',
+)
 
 
 def resolve_path(value, base):
@@ -39,6 +46,8 @@ def load_config(path):
     software = dict(raw['software'])
     software['map_python'] = software.get('map_python') or sys.executable
     software = {key: resolve_path(software[key], path.parent) for key in SOFTWARE_KEYS}
+    if raw['software'].get('editor_tools_package'):
+        software['editor_tools_package'] = resolve_path(raw['software']['editor_tools_package'], path.parent)
     source = dict(raw['input'])
     source['data_root'] = resolve_path(source['data_root'], path.parent)
     for key in ('city_config', 'catalog', 'osm', 'terrain_dem'):
@@ -148,8 +157,12 @@ def doctor(config, *, check_api_key=True, native_ready=True):
     if native_ready:
         expected.append(Path(config['carla_root']) / 'Unreal/CarlaUE4/Plugins/MapBuilderEditorTools/MapBuilderEditorTools.uplugin')
         receipt = Path(config['carla_root']) / 'map_builder_native_setup.json'
-        if not receipt.is_file() or read_json(receipt).get('status') != 'built':
+        setup = read_json(receipt) if receipt.is_file() else {}
+        installed = {item['patch'] for item in setup.get('patches', [])}
+        if setup.get('status') != 'built' or not set(NATIVE_PATCHES) <= installed:
             failures.append('Native adapter is not prepared: run prepare-native with this configuration')
+    if config.get('editor_tools_package'):
+        expected.append(Path(config['editor_tools_package']) / 'MapBuilderEditorTools.uplugin')
     for p in expected:
         if not p.is_file():
             failures.append(f'Missing dependency file: {p}')
@@ -192,7 +205,7 @@ def prepare_native(config):
     applied = []
     progress = output / 'patches.json'
     previous = read_json(progress) if progress.is_file() else []
-    for name in ('carla_generic_mesh_sensor_trace.patch', 'carla_generic_mesh_distance_field_lighting.patch', 'carla_saved_signal_triggers.patch'):
+    for name in NATIVE_PATCHES:
         patch = ROOT / 'native/patches' / name
         command = ['taskset', '-c', resource['cpus'], 'patch', '--batch', '-d', str(carla), '-p1', '-i', str(patch)]
         if name in previous:
@@ -229,14 +242,17 @@ def initialize(config):
     # Copy source directories into the run workspace.
     for name in ('map_generation', 'map_testing', 'scripts', 'native', 'examples'):
         shutil.copytree(ROOT / name, workspace / name, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
-    shutil.copytree(ROOT / 'configs/workflows', workspace / 'configs/workflows')
+    for name in ('workflows', 'scene'):
+        shutil.copytree(ROOT / 'configs' / name, workspace / 'configs' / name)
     config = dict(config, workspace=str(workspace))
     config['environment'] = dict(config['environment'], PYTHONPATH=str(workspace))
     native = run / 'native/carla'
     env = {**os.environ, **config['environment']}
-    subprocess.run(['taskset', '-c', config['resources']['map']['cpus'], config['map_python'], '-m',
-                    'scripts.build.prepare_native_view', '--source-carla', config['carla_root'], '--output', str(native)],
-                   cwd=workspace, env=env, check=True)
+    command = ['taskset', '-c', config['resources']['map']['cpus'], config['map_python'], '-m',
+               'scripts.build.prepare_native_view', '--source-carla', config['carla_root'], '--output', str(native)]
+    if config.get('editor_tools_package'):
+        command += ['--editor-tools-package', config['editor_tools_package']]
+    subprocess.run(command, cwd=workspace, env=env, check=True)
     config['installed_carla_root'] = config['carla_root']
     config['carla_root'] = str(native)
     config['environment']['CARLA_ROOT'] = str(native)

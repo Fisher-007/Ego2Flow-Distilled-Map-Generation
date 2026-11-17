@@ -26,6 +26,10 @@ appearance and import accepted results into shared 3D assets and materials. Reco
 raw samples, constraints, acceptance decisions, and rejected attempts. Represent
 moving participants as separate actors.
 
+Use source trajectory views as well as surrounding views to inspect the declared
+observation interval. Record the required views in graph decisions and retain
+unresolved visibility or information-preservation findings through review.
+
 Dynamic review runs the configured installed learned driving policy in addition
 to route-following checks. Use dynamic_policy and the framework's policy interface. An unavailable
 model adapter requires user input. Model and adapter settings remain those supplied
@@ -38,6 +42,9 @@ service=true and use that slot for its measurements. Run GPU-heavy generation an
 rendering sequentially. Stop the run's services after use. Generated files and code
 adjustments belong in the run workspace; installed software, stock assets, source
 data, and weights are shared inputs.
+
+Services launched by a tracked worker inherit its process group. Keep simulator
+startup in that group so the workflow can stop the service and its children.
 
 Inspect source and rendered images through image actions. Combine image evidence
 with geometry and runtime measurements. Record source locations, affected entities,

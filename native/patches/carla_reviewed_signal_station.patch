@@ -1,0 +1,58 @@
+--- a/Unreal/CarlaUE4/Plugins/Carla/Source/Carla/Traffic/TrafficLightComponent.cpp
++++ b/Unreal/CarlaUE4/Plugins/Carla/Source/Carla/Traffic/TrafficLightComponent.cpp
+@@ -17,6 +17,7 @@
+ 
+ #include <compiler/disable-ue4-macros.h>
+ #include <carla/road/element/RoadInfoSignal.h>
++#include <carla/road/Signal.h>
+ #include <compiler/enable-ue4-macros.h>
+ 
+ UTrafficLightComponent::UTrafficLightComponent()
+@@ -28,6 +29,9 @@
+ {
+   const double epsilon = 0.00001;
+ 
++  const auto* Signal = GetSignal(Map);
++  const bool PreserveSourceStation = Signal != nullptr &&
++      Signal->GetName().find("MAP_SourceStation_") == 0;
+   auto References = GetAllReferencesToThisSignal(Map);
+ 
+   for (auto& Reference : References)
+@@ -50,8 +54,8 @@
+           UE_LOG(LogCarla, Error, TEXT("signal_waypoint is not valid") );
+           continue;
+         }
+-        // Prevent adding the bounding box inside the intersection
+-        if (Map.IsJunction(RoadId)) {
++        // Source-reviewed entries keep their station on compiled movement roads.
++        if (!PreserveSourceStation && Map.IsJunction(RoadId)) {
+           auto predecessors = Map.GetPredecessors(signal_waypoint);
+           if (predecessors.size() == 1) {
+             auto predecessor = predecessors.front();
+@@ -78,15 +82,18 @@
+         double LaneDistance = Map.GetLane(signal_waypoint).GetDistance();
+         // Safe distance to avoid overlapping the bounding box with the intersection
+         float AdditionalDistance = 1.5f;
+-        if(lane < 0)
++        if (!PreserveSourceStation)
+         {
+-          signal_waypoint.s = FMath::Clamp(signal_waypoint.s - (BoxLength + AdditionalDistance),
+-              LaneDistance + epsilon, LaneDistance + LaneLength - epsilon);
+-        }
+-        else
+-        {
+-          signal_waypoint.s = FMath::Clamp(signal_waypoint.s + (BoxLength + AdditionalDistance),
+-              LaneDistance + epsilon, LaneDistance + LaneLength - epsilon);
++          if(lane < 0)
++          {
++            signal_waypoint.s = FMath::Clamp(signal_waypoint.s - (BoxLength + AdditionalDistance),
++                LaneDistance + epsilon, LaneDistance + LaneLength - epsilon);
++          }
++          else
++          {
++            signal_waypoint.s = FMath::Clamp(signal_waypoint.s + (BoxLength + AdditionalDistance),
++                LaneDistance + epsilon, LaneDistance + LaneLength - epsilon);
++          }
+         }
+         FTransform BoxTransform = Map.ComputeTransform(signal_waypoint);
+         ALargeMapManager* LargeMapManager = UCarlaStatics::GetLargeMapManager(GetWorld());

@@ -89,9 +89,12 @@ def drive(world,case,output,seconds=70,native=None,planner=None,signal_manifest=
             result['directed_station_coalescing']=review
         if 'native_plan' in case:
             waypoint=plan[-1][0];tail=[]
+            terminal_keys={tuple(key) for key in case.get('terminal_control_lane_keys', [])}
+            result['terminal_control_lane_keys']=[list(key) for key in sorted(terminal_keys)]
             for _ in range(6):
                 candidates=[candidate for candidate in waypoint.next(1.)
-                            if candidate.lane_type == carla.LaneType.Driving]
+                            if ((candidate.road_id,candidate.section_id,candidate.lane_id) in terminal_keys
+                                if terminal_keys else candidate.lane_type == carla.LaneType.Driving)]
                 if len(candidates)!=1:break
                 waypoint=candidates[0];tail.append((waypoint,RoadOption.LANEFOLLOW))
             control_plan.extend(tail)

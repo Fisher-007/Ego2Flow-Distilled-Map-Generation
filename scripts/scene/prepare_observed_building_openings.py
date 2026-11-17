@@ -7,6 +7,9 @@ from pathlib import Path
 import shapely
 
 
+OPENING_PRECISION_M = 1e-7
+
+
 def polygon_parts(geometry):
     return [p for p in shapely.get_parts(geometry)
             if p.geom_type == "Polygon" and p.area > 1e-10]
@@ -23,7 +26,13 @@ def cut_solid(solid, openings):
         active = [shapely.Polygon(o["footprint_xy_m"]) for o in openings
                   if o["bottom_z_m"] < high and o["top_z_m"] > low]
         retained = shell.difference(shapely.union_all(active)) if active else shell
-        removed += (shell.area - retained.area) * (high - low)
+        if active and not retained.equals(shell):
+            removed += (shell.area - retained.area) * (high - low)
+            # Remove near-zero-width cut edges before extrusion to avoid thin
+            # collision walls. Retain source precision outside the cut band.
+            retained = shapely.set_precision(retained, OPENING_PRECISION_M)
+        else:
+            retained = shell
         for polygon in polygon_parts(retained):
             part = deepcopy(solid)
             part.update(exterior=list(map(list, polygon.exterior.coords)),
@@ -72,6 +81,7 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output/"frontage_plan.json").write_text(json.dumps(output, separators=(",", ":"))+"\n")
     report = dict(buildings=rows, selected=len(rows), unselected_reused=len(plan["buildings"])-len(rows),
+                  opening_precision_m=OPENING_PRECISION_M,
                   source_plan=str(args.plan), source_conditions=str(args.conditions),
                   scope=conditions["scope"])
     (args.output/"opening_review.json").write_text(json.dumps(report, indent=2)+"\n")

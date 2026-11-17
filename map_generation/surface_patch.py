@@ -95,6 +95,8 @@ def prepare_context_patch(before, after, assets, bounds_xy_m):
     bounds = np.asarray(bounds_xy_m, dtype=float)
     regions = bounds[None] if bounds.ndim == 2 else bounds
     result = dict(report=dict(scope='Complete terrain and closure cells for a reviewed local revision.'))
+    if 'pavement_region_wkt' in after:
+        result['pavement_region_wkt'] = after['pavement_region_wkt']
     retired = []
     offsets = {}
     rows = []
@@ -131,6 +133,10 @@ def prepare_context_patch(before, after, assets, bounds_xy_m):
         used, inverse = np.unique(faces, return_inverse=True)
         result[vk] = new_vertices[used].tolist()
         result[fk] = inverse.reshape(-1, 3).tolist()
+        if kind == 'terrain' and 'pavement_face_indices' in after:
+            pavement = np.zeros(len(new_faces), dtype=bool)
+            pavement[np.asarray(after['pavement_face_indices'], dtype=int)] = True
+            result['pavement_face_indices'] = np.flatnonzero(pavement[new_keep]).tolist()
         rows.append(dict(kind=kind,selected_cells=[list(map(int,c)) for c in sorted(selected)],
                          previous_source_triangles=int(old_keep.sum()),
                          current_source_triangles=int(new_keep.sum()),

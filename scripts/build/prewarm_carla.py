@@ -31,7 +31,7 @@ def resolve_map(value, content):
     return path
 
 
-def isolated_cache_config(project, cache):
+def isolated_cache_config(project, cache, read_caches=()):
     """Write a DefaultEngine.ini copy with a separate derived-data cache graph.
 
     The DEFENGINEINI file preserves commas inside backend tuples. Use this file
@@ -40,15 +40,20 @@ def isolated_cache_config(project, cache):
     cache.mkdir(parents=True, exist_ok=True)
     config = cache / "DefaultEngine.ini"
     original = (project / "Config/DefaultEngine.ini").read_text()
+    names = [f"ReadCache{i}" for i in range(len(read_caches))]
+    hierarchy = ", ".join("Inner=" + name for name in ["Boot", "Local", *names])
     graph = f"""
 
 [MAPPrewarm]
 Root=(Type=KeyLength, Length=120, Inner=AsyncPut)
 AsyncPut=(Type=AsyncPut, Inner=Hierarchy)
-Hierarchy=(Type=Hierarchical, Inner=Boot, Inner=Local)
+Hierarchy=(Type=Hierarchical, {hierarchy})
 Boot=(Type=Boot, Filename="{cache / 'Boot.ddc'}", MaxCacheSize=512)
 Local=(Type=FileSystem, ReadOnly=false, Clean=false, Flush=false, PurgeTransient=true, DeleteUnused=false, Path="{cache / 'Local'}")
 """
+    for name, path in zip(names, read_caches):
+        graph += (f'{name}=(Type=FileSystem, ReadOnly=true, Clean=false, Flush=false, '
+                  f'DeleteUnused=false, Path="{Path(path).expanduser().resolve()}")\n')
     config.write_text(original + graph)
     return config
 
@@ -65,10 +70,15 @@ def main():
                         help="Linux matches UE4Editor -game; LinuxNoEditor prepares cooked builds")
     parser.add_argument(
         "--cache-dir", type=Path, default=os.environ.get("MAP_DDC_DIR"),
-        help="Directory for the persistent Boot/Local cache. "
+        help="Independent persistent Boot/Local cache; never clears existing data. "
              "Defaults to MAP_DDC_DIR when set. Use a new directory for a cold-cache check.",
     )
+    parser.add_argument("--read-cache", type=Path, action="append", default=[],
+                        help="Existing generic derived-data directory used read-only; repeatable. "
+                             "Requires --cache-dir; omit for an isolated cold-cache check.")
     args = parser.parse_args()
+    if args.read_cache and not args.cache_dir:
+        parser.error("--read-cache requires --cache-dir for the private writable cache")
     for name in ("CARLA_ROOT", "UE4_ROOT", "MAP_CPUSET"):
         if not os.environ.get(name):
             parser.error(f"Set {name} before running this command")
@@ -100,7 +110,7 @@ def main():
         "-stdout", f"-abslog={editor_log}",
     ]
     if cache:
-        config = isolated_cache_config(project, cache)
+        config = isolated_cache_config(project, cache, args.read_cache)
         command.extend([f"-DefEngineIni={config}", "-DDC=MAPPrewarm"])
     env = dict(os.environ, CUDA_VISIBLE_DEVICES="")
     for category in ("CONFIG", "CACHE", "DATA"):
@@ -113,6 +123,7 @@ def main():
         "requested_maps": [str(path) for path in requested],
         "maps": [str(path) for path in maps],
         "cache_dir": str(cache) if cache else None,
+        "read_cache_dirs": [str(path.expanduser().resolve()) for path in args.read_cache],
     }
     report_path = output / "prewarm.json"
     report_path.write_text(json.dumps(report, indent=2) + "\n")

@@ -183,6 +183,8 @@ def compile_conditions(data, scene, task=None):
                            'content':node.get('content'),
                            'position_local_xyz_m':node.get('median_position_local_xyz_m'),
                            'dimensions_lwh_m':node.get('median_dimensions_lwh_m')})
+            if 'review_views' in d:
+                native[-1]['review_views']=deepcopy(d['review_views'])
             if node.get('native_construction'):
                 native[-1]['native_construction']=deepcopy(node['native_construction'])
             if node.get('appearance'):
@@ -305,7 +307,12 @@ def review(data, realized, realization_path):
     feedback=[]
     for (task,key),decision in latest_decisions(data).items():
         item=lookup.get(key,{})
-        properties=item.get('verified_properties',{})
+        properties=dict(item.get('verified_properties',{}))
+        coverage=None
+        if 'complete_window_coverage' in decision['required_properties']:
+            from .observation_views import window_view_coverage
+            coverage=window_view_coverage(decision,item)
+            properties['complete_window_coverage']=coverage['complete']
         missing=[p for p in decision['required_properties'] if not properties.get(p,False)]
         complete=not missing and bool(item) and decision['choice']!='seek_evidence'
         asset_id='realization:'+key
@@ -362,6 +369,8 @@ def review(data, realized, realization_path):
              'missing_properties':missing,'complete_for_requested_properties':complete,
              'next_actions':actions,
              'next_action':'retain_current_realization' if complete else 'resolve_requested_properties'}
+        if coverage is not None:
+            row['observation_coverage']=coverage
         data['property_reviews'].append(deepcopy(row))
         add_node(data,{'id':review_id,'kind':'property_review','report':str(realization_path),
                        'task':task,'missing_properties':missing,'complete':complete})

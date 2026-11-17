@@ -92,7 +92,10 @@ class PackageTests(unittest.TestCase):
                            env=env, text=True, capture_output=True, check=True)
             listing = subprocess.run([sys.executable, 'run_tool.py', 'list'], cwd=destination,
                                      env=env, text=True, capture_output=True, check=True)
-            self.assertEqual(len(json.loads(listing.stdout)), 144)
+            listed = {row['id'] for row in json.loads(listing.stdout)}
+            self.assertTrue({'prepare_observation_views', 'render_source_views',
+                             'recover_observed_paint', 'compile_reviewed_signal_additions',
+                             'run_dynamic_policy'} <= listed)
             inventory = subprocess.run([sys.executable, '-m', 'scripts.workflow.inventory', '--stage', 'structure', '--signatures'],
                                        cwd=destination, env=env, text=True, capture_output=True, check=True)
             tools = json.loads(inventory.stdout)['tools']

@@ -34,6 +34,21 @@ def receive(stream, tick):
     return image
 
 
+def replay_asset_pose(box_pose, bounding_box, asset):
+    """Update a selected rigid asset from the current source box pose."""
+    target = actor_pose(box_pose, bounding_box)
+    rendered_box = box_pose
+    if 'source_anchor_local_xyz_m' in asset:
+        anchor = np.asarray(asset['source_anchor_local_xyz_m'], dtype=float) * float(asset.get('uniform_scale', 1.0))
+        center = np.array([bounding_box.location.x, bounding_box.location.y, bounding_box.location.z])
+        shift = np.asarray(box_pose['rotation_matrix']) @ (center - anchor)
+        target.location.x += float(shift[0])
+        target.location.y += float(shift[1])
+        target.location.z += float(shift[2])
+        rendered_box = dict(box_pose, center_xyz_m=(np.asarray(box_pose['center_xyz_m']) + shift).tolist())
+    return target, rendered_box
+
+
 def replay(args):
     history = json.loads(args.history.read_text())
     from map_generation.coordinates import source_log_registration
@@ -41,6 +56,8 @@ def replay(args):
     scene = json.loads(args.scene.read_text())
     history = register_replay(history, source_log_registration(scene, args.log_dir.name))
     frames = history['frames'][getattr(args,'frame_start',0):]
+    replay_assets = json.loads(args.replay_assets.read_text()) if getattr(args, 'replay_assets', None) else {}
+    replay_assets = replay_assets.get('tracks', replay_assets)
     appearance=json.loads(args.actor_appearance.read_text())['tracks'] if getattr(args,'actor_appearance',None) else {}
     if getattr(args,'conditions',None):
         from map_generation.native_conditions import selected_appearance
@@ -128,10 +145,13 @@ def replay(args):
                     if track not in source:
                         pool.pop(track).destroy()
                 newcomers = [a for track,a in source.items() if track not in pool]
-                actors, records, omissions = spawn_snapshot(world, {'actors':newcomers}, front_only=False)
+                actors, records, omissions = spawn_snapshot(world, {'actors':newcomers}, front_only=False,
+                                                           replay_assets=replay_assets)
                 for actor, record in zip(actors, records):
                     pool[record['track_uuid']]=actor
                     record['first_history_index']=index
+                    if record.get('replay_asset'):
+                        record['actual_mesh_path'] = actor.attributes.get('mesh_path')
                     provenance.append(record)
                 skipped.extend(dict(r,history_index=index) for r in omissions)
                 pose, expected = camera_pose(history,frame)
@@ -140,7 +160,10 @@ def replay(args):
                 for track,actor in pool.items():
                     row=source[track]
                     fitted=None;target_box=row['carla_box_pose']
-                    if surface and actor.type_id.startswith('vehicle.') and row['category'] in ('REGULAR_VEHICLE','LARGE_VEHICLE','BOX_TRUCK','BUS','SCHOOL_BUS'):
+                    selected_asset = replay_assets.get(track)
+                    if selected_asset:
+                        target_pose, target_box = replay_asset_pose(row['carla_box_pose'], actor.bounding_box, selected_asset)
+                    elif surface and actor.type_id.startswith('vehicle.') and row['category'] in ('REGULAR_VEHICLE','LARGE_VEHICLE','BOX_TRUCK','BUS','SCHOOL_BUS'):
                         target_pose,target_box,fitted=surface.fit(row,actor)
                     else:target_pose=actor_pose(row['carla_box_pose'],actor.bounding_box)
                     actor.set_transform(target_pose)
@@ -151,6 +174,11 @@ def replay(args):
                         'source_velocity_local_xyz_mps':row['velocity_local_xyz_mps'],
                         'source_observation_age_s':row['observation_age_s'],
                         'motion_source_timestamps_ns':row['motion_source_timestamps_ns']})
+                    if selected_asset:
+                        active_records[-1].update(replay_asset=selected_asset,
+                            actual_mesh_path=actor.attributes.get('mesh_path'), actual_blueprint=actor.type_id)
+                        if 'source_anchor_local_xyz_m' in selected_asset:
+                            active_records[-1]['source_anchor_local_xyz_m'] = selected_asset['source_anchor_local_xyz_m']
                 signal_selection = signal_replay.apply(frame['timestamp_ns']) if signal_replay else None
                 # Warm the first pose once; subsequent source frames advance by
                 # exactly one world tick, with no per-image warmup or camera reset.
@@ -173,6 +201,7 @@ def replay(args):
                     'simulation_timestamp_s':rgb.timestamp,
                     'time_mapping_error_s':float(rgb.timestamp-initial_simulation_time-offsets[index]),
                     'source_objects':len(source),'replayed_objects':len(pool),
+                    'requested_replay_asset_tracks':sorted(set(source) & set(replay_assets)),
                     'camera_matrix_max_error':float(np.max(np.abs(actual-expected))),
                     'camera_translation_max_error_m':float(np.max(np.abs(actual[:3,3]-expected[:3,3]))),
                     'camera_rotation_max_error':float(np.max(np.abs(actual[:3,:3]-expected[:3,:3]))),
@@ -194,6 +223,7 @@ def replay(args):
             'max_box_center_error_m':max(a['box_center_error_m'] for c in captures for a in c['actors']),
             'max_box_rotation_error':max(a['box_rotation_matrix_max_abs_error'] for c in captures for a in c['actors']),
             'asset_surface_file':str(args.asset_surface) if surface else None,
+            'replay_assets_file':str(args.replay_assets) if getattr(args, 'replay_assets', None) else None,
             'actor_appearance_file':str(args.actor_appearance) if getattr(args,'actor_appearance',None) else None,
             'graph_conditions_file':str(args.conditions) if getattr(args,'conditions',None) else None,
             'max_target_box_center_error_m':max(a['target_box_center_error_m'] for c in captures for a in c['actors']),
@@ -210,6 +240,13 @@ def replay(args):
                 'Native light states are recorded but not matched to historical AV2 states.',
                 'All class-supported observed objects are placed; skipped categories remain explicit.',
                 'Source velocities are past estimates; CARLA kinematic actor velocity is not a recovered dynamic state.']}
+        if replay_assets:
+            report['selected_replay_assets'] = {
+                'requested_object_frames':sum(len(c['requested_replay_asset_tracks']) for c in captures),
+                'replayed_object_frames':sum(bool(a.get('replay_asset')) for c in captures for a in c['actors'])}
+            report['checks']['selected_replay_assets_present'] = all(
+                set(c['requested_replay_asset_tracks']) <= {a['track_uuid'] for a in c['actors'] if a.get('replay_asset')}
+                for c in captures)
         if signal_replay:
             selected = [c for c in captures if c['source_signal_selection']['applied']]
             report['source_signal_replay'] = dict(
@@ -258,6 +295,7 @@ def main():
     parser.add_argument('--signals',type=Path,help='Native source control bindings for optional replay light intervals')
     parser.add_argument('--signal-replay',type=Path,help='Reviewed samples and explicit inferred finite source-state intervals')
     parser.add_argument('--actor-appearance',type=Path)
+    parser.add_argument('--replay-assets',type=Path,help='Selected track-to-rigid-asset mapping, optionally under tracks; preserves causal box poses')
     parser.add_argument('--asset-surface',type=Path,help='Explicit native road/terrain mesh directory for rendering fit; source states remain separate')
     parser.add_argument('--native-map-timeout-s',type=float,default=60.)
     args=parser.parse_args();replay(args)

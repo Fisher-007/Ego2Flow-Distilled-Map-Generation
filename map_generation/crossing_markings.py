@@ -5,6 +5,16 @@ import shapely
 from map_generation.road_markings import RoadSurface, source_surface_layers
 
 
+def boundary_bar_direction(edges):
+    """Common bar axis for a source crossing with unequal long boundaries."""
+    a, b = edges
+    if np.linalg.norm(a[0]-b[0])+np.linalg.norm(a[-1]-b[-1]) > np.linalg.norm(a[0]-b[-1])+np.linalg.norm(a[-1]-b[0]):
+        b = b[::-1]
+    edge_axis = a[-1]-a[0]+b[-1]-b[0]
+    direction = np.array([-edge_axis[1], edge_axis[0]])
+    return direction / np.linalg.norm(direction)
+
+
 def zebra_paint(edges, spec):
     """Keep the source extent while allowing a measured common stripe axis."""
     a, b = edges
@@ -29,13 +39,8 @@ def zebra_paint(edges, spec):
         ]).buffer(width/2, cap_style='flat', join_style='mitre')
             for i in range(first, last+1)]
     else:
-        # Keep the display condition until a source axis is selected.
-        lines = [shapely.LineString(v) for v in (a, b)]
-        length = sum(v.length for v in lines)/2
-        stations = np.arange(width/2, length, width+gap)
-        stripes = [shapely.LineString([
-            v.interpolate(float(station/length), normalized=True).coords[0] for v in lines
-        ]).buffer(width/2, cap_style='flat', join_style='mitre') for station in stations]
+        # A common display axis keeps unequal source boundaries from fanning bars.
+        return zebra_paint(edges, dict(spec, bar_direction_xy=boundary_bar_direction(edges).tolist()))
     return shapely.union_all(stripes).intersection(extent)
 
 
@@ -52,7 +57,29 @@ def build_crossings(scene, roads, conditions):
             paint = shapely.union_all([shapely.LineString(edge).buffer(
                 spec['width_m']/2, cap_style='flat', join_style='mitre') for edge in edges])
         elif spec['pattern'] == 'zebra':
+            if 'bar_direction_xy' not in spec:
+                spec = dict(spec, bar_direction_xy=boundary_bar_direction(edges).tolist(),
+                    axis_method='retained_source_boundary_normal',
+                    axis_provenance='Common display axis inferred from retained source boundaries; stripe phase and spacing follow the selected display conditions.')
+                row['native_construction']['settings'] = spec
             paint = zebra_paint(edges, spec)
+        elif spec['pattern'] == 'ladder':
+            # Explicit source measurements retain irregular stripe phase/spacing.
+            a, b = edges
+            if np.linalg.norm(a[0]-b[0])+np.linalg.norm(a[-1]-b[-1]) > np.linalg.norm(a[0]-b[-1])+np.linalg.norm(a[-1]-b[0]):
+                b = b[::-1]
+            direction = np.asarray(spec['bar_direction_xy'], dtype=float)
+            direction /= np.linalg.norm(direction)
+            extent = shapely.make_valid(shapely.Polygon(np.concatenate([a, b[::-1]])))
+            length = float(np.ptp(np.concatenate(edges) @ direction)) + 1.
+            stripes = [shapely.LineString([
+                np.asarray(bar['center_xy']) - direction * length,
+                np.asarray(bar['center_xy']) + direction * length
+            ]).buffer(bar['width_m']/2, cap_style='flat', join_style='mitre')
+                for bar in spec['bars']]
+            borders = [shapely.LineString(edge).buffer(
+                spec['width_m']/2, cap_style='flat', join_style='mitre') for edge in edges]
+            paint = shapely.union_all([shapely.union_all(stripes).intersection(extent), *borders])
         else:
             raise ValueError('Crossing pattern has no construction: '+spec['pattern'])
         shapes.append(paint)

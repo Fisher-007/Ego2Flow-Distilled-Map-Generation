@@ -18,6 +18,7 @@ def main():
     p.add_argument('--choice',choices=['retain','simplify','enhance','seek_evidence'])
     p.add_argument('--reason');p.add_argument('--agent',default='construction_agent')
     p.add_argument('--properties',nargs='*',default=[])
+    p.add_argument('--review-view',action='append',default=[],help='Explicit source/native view IDs required for complete_window_coverage')
     p.add_argument('--realization',type=Path);p.add_argument('--output',type=Path)
     a=p.parse_args();data=json.loads(a.graph.read_text());nodes={n['id']:n for n in data['nodes']}
     task=a.task if a.task.startswith('task:') else 'task:'+a.task
@@ -39,6 +40,8 @@ def main():
             decision={'source_id':key,'choice':a.choice,'reason':a.reason,'agent':a.agent,'task':task,
                 'required_properties':a.properties,
                 'evidence_ids':[e['target'] for e in data['edges'] if e['source']==key and e['relation']=='supported_by']}
+            if a.review_view:
+                decision['review_views']=a.review_view
             data['decisions'].append(decision)
             add_edge(data,task,'requires_review' if a.choice=='seek_evidence' else 'depends_on',key,
                      decision_index=len(data['decisions'])-1)

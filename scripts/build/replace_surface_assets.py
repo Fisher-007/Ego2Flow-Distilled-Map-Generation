@@ -13,20 +13,30 @@ import subprocess
 import time
 
 
-def configure_in_editor(source, target, assets_file, output, resume_imported=False, context_clearance_file=None):
+def configure_in_editor(source, target, assets_file, output, resume_imported=False,
+                        context_clearance_file=None, in_place=False, asset_namespace=None):
     import unreal
     library,level=unreal.EditorAssetLibrary,unreal.EditorLevelLibrary
-    if library.does_asset_exist(target) and not resume_imported:
+    if in_place and (source != target or not asset_namespace):
+        raise ValueError('In-place replacement needs the same map and a new asset namespace')
+    if library.does_asset_exist(target) and not (resume_imported or in_place):
         raise ValueError('Use a new map name for this surface replacement')
     assets=json.loads(Path(assets_file).read_text())
     if not assets.get('surfaces_only'):
         raise ValueError('Supply a surface-only FBX export')
-    if resume_imported:
+    if in_place:
+        if not level.load_level(target):
+            raise RuntimeError('Could not open the existing surface map')
+    elif resume_imported:
         if not library.does_asset_exist(target) or not level.load_level(target):
             raise RuntimeError('Resume requires the existing incomplete surface map')
     elif not level.new_level_from_template(target,source):
         raise RuntimeError('Could not clone source map')
-    name=target.rsplit('/',1)[-1];package='/Game/MAP'+name
+    name=target.rsplit('/',1)[-1]
+    package=(target.split('/Maps/',1)[0]+'/Revisions/'+asset_namespace
+             if in_place else '/Game/MAP'+name)
+    if in_place and library.does_directory_exist(package):
+        raise ValueError('Choose an unused asset namespace for this surface revision')
     def transform_values(component):
         value = component.get_world_transform()
         return {name: [getattr(getattr(value, name), axis) for axis in axes]
@@ -139,6 +149,10 @@ def configure_in_editor(source, target, assets_file, output, resume_imported=Fal
                 if slot_kind not in entry['material_kinds']:
                     raise ValueError('Unexpected imported surface material slot: '+slot_kind)
                 materials.append(reference_materials[slot_kind][0])
+        else:
+            # A pure surface can replace a previously mixed tile. Bind and
+            # record only the slots present in the newly imported mesh.
+            materials=materials[:len(mesh.get_editor_property('static_materials'))]
         settings=unreal.EditorStaticMeshLibrary.get_lod_build_settings(mesh,0)
         if settings.distance_field_resolution_scale!=0.:
             settings.distance_field_resolution_scale=0.
@@ -222,6 +236,7 @@ def configure_in_editor(source, target, assets_file, output, resume_imported=Fal
         'retired_surface_assets':retired,'unchanged_static_components':len(untouched),
         'context_clearance_file':context_clearance_file,'retired_inferred_context':retired_context,
         'resumed_imported_assets':resume_imported,
+        'in_place':in_place,'asset_namespace':asset_namespace,
         'passed':True,'scope':'Selected surface kinds replaced, including spatial partitions; unselected surfaces, buildings, paint and signals retained. Native collision/render validation pending.'},indent=2)+'\n')
 
 

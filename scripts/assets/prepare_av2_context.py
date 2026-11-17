@@ -77,7 +77,8 @@ def main():
             if shapely.distance(roads,shapely.Point(xy))<1.2:continue
             selected.append(xy)
             near=np.linalg.norm(xyz[:,:2]-xy,axis=1)<4.5
-            observed=height[near & (height>3.) & (height<28.)]
+            crown_mask=near & (height>3.) & (height<28.)
+            observed=height[crown_mask]
             if len(observed)<50:continue
             z=(float(ground.get_ground_height_at_xy(np.array([xy+origin[:2]]))[0]-origin[2])
                if registration is None else float(np.median(ground_z[near])))
@@ -87,7 +88,9 @@ def main():
             if not np.isfinite(z):
                 z=float(np.median(ground_z[near]));ground_source='Median of measured finite ground samples within 4.5m; center raster missing'
             h=float(np.quantile(observed,.96))
-            candidates.append({'position_enu_m':[*xy.tolist(),z], 'target_height_m':h,
+            candidates.append({'id':f'av2_canopy_{len(candidates):04d}',
+                'position_enu_m':[*xy.tolist(),z], 'target_height_m':h,
+                'observed_top_z_m':float(np.quantile(xyz[crown_mask,2],.96)),
                 'ground_source':ground_source, 'crown_radius_m':4.5, 'support_points':len(observed), 'cluster':int(label),
                 'road_clearance_m':float(shapely.distance(roads,shapely.Point(xy)))})
     views=[]

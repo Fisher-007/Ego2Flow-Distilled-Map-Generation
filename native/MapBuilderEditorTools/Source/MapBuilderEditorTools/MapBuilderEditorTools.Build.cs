@@ -5,6 +5,6 @@ public class MapBuilderEditorTools : ModuleRules
     {
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
         PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine" });
-        PrivateDependencyModuleNames.AddRange(new string[] { "AssetTools", "MeshUtilities", "UnrealEd", "MeshDescription", "StaticMeshDescription" });
+        PrivateDependencyModuleNames.AddRange(new string[] { "BlueprintGraph", "KismetCompiler", "AssetTools", "MeshUtilities", "UnrealEd", "MeshDescription", "StaticMeshDescription" });
     }
 }

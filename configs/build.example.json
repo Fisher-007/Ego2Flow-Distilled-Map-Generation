@@ -41,7 +41,8 @@
     "sumo_home": "/path/to/sumo",
     "ffmpeg": "/usr/bin/ffmpeg",
     "carla_root": "/path/to/dedicated-carla-0.9.16",
-    "ue_root": "/path/to/UnrealEngine_4.26"
+    "ue_root": "/path/to/UnrealEngine_4.26",
+    "editor_tools_package": null
   },
   "resources": {
     "gpu": 0,

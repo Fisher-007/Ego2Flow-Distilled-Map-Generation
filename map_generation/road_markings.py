@@ -78,6 +78,12 @@ def source_surface_layers(scene, roads):
     return levels,grouped
 
 
+class _UnsupportedRoadPoints(ValueError):
+    def __init__(self, message, indices):
+        super().__init__(message)
+        self.indices = indices
+
+
 class RoadSurface:
     def __init__(self, roads, region=None, diagnostics=None, resume_tiles=False):
         self.diagnostics = diagnostics
@@ -124,9 +130,11 @@ class RoadSurface:
             failed=xy[~np.isfinite(z)]
             distances=shapely.distance(shapely.points(failed),self.footprint)
             order=np.argsort(distances)[-8:]
-            raise ValueError("Clipped marking vertex has no road triangle support: " + str({
-                'count':len(failed),'xy_distance_m':np.c_[failed[order],distances[order]].tolist()}))
-        # Choose a stable visible parent plane at shared triangle edges.
+            raise _UnsupportedRoadPoints("Clipped marking vertex has no road triangle support: " + str({
+                'count':len(failed),'xy_distance_m':np.c_[failed[order],distances[order]].tolist()}),
+                np.flatnonzero(~np.isfinite(z)))
+        # Stable parent choice at shared triangle edges; equal top heights may
+        # have different normals. No averaging with a lower overlapping road.
         chosen = np.full(len(xy), len(self.triangles), dtype=int)
         top = np.abs(values - z[pairs[0]]) <= 1e-10
         np.minimum.at(chosen, pairs[0, top], pairs[1, top])
@@ -285,6 +293,36 @@ class RoadSurface:
         cells = shapely.get_parts(cells)
         cells = cells[(shapely.get_type_id(cells) == 3) & (shapely.area(cells) > 1e-12)]
         clipped_cell_area = float(clip_area_before - shapely.area(cells).sum())
+        # Polygonize can fill unsupported gaps between parent boundaries.
+        # Clip each cell to the original road triangles before assigning heights.
+        supported = np.zeros(len(cells), dtype=bool)
+        supported[self.tree.query(cells, predicate='covered_by')[0]] = True
+        support_area_before = shapely.area(cells).sum()
+        support_grid_retries = 0
+        for i in np.flatnonzero(~supported):
+            parents = self.tree.query(cells[i], predicate='intersects')
+            try:
+                actual_support = shapely.union_all(self.polygons[parents])
+                cells[i] = cells[i].intersection(actual_support)
+            except shapely.errors.GEOSException as error:
+                if self.diagnostics is not None:
+                    index = len(list(self.diagnostics.glob('failed_support_overlay_*.npz')))
+                    path = self.diagnostics / ('failed_support_overlay_%04d.npz' % index)
+                    np.savez_compressed(path, cell_wkb=shapely.to_wkb(cells[i]),
+                                        support_wkb=shapely.to_wkb(self.polygons[parents]))
+                    path.with_suffix('.json').write_text(json.dumps(
+                        dict(error=str(error), grid_size_m=1e-8)))
+                actual_support = shapely.union_all(
+                    shapely.set_precision(self.polygons[parents], 1e-8))
+                cells[i] = shapely.intersection(cells[i], actual_support, grid_size=1e-8)
+                support_grid_retries += 1
+        cells = shapely.get_parts(cells)
+        cells = cells[(shapely.get_type_id(cells) == 3) & (shapely.area(cells) > 1e-12)]
+        outside_road_cell_area = float(support_area_before - shapely.area(cells).sum())
+        if not len(cells):
+            return np.empty((0, 3, 3)), {
+                'cells': 0, 'max_interpolation_gap_m': 0.,
+                'outside_road_cell_area_removed_m2': outside_road_cell_area}
         try:
             triangulated = shapely.constrained_delaunay_triangles(cells)
         except shapely.errors.GEOSException:
@@ -301,7 +339,26 @@ class RoadSurface:
         usable = 2*areas/longest > 1e-7
         sliver_count, sliver_area = int((~usable).sum()), float(areas[~usable].sum())
         xy, cell_indices = xy[usable], cell_indices[usable]
-        _, _, triangle_parents = self.project(xy.mean(axis=1))
+        unsupported_count, unsupported_area = 0, 0.
+        try:
+            _, _, triangle_parents = self.project(xy.mean(axis=1))
+        except _UnsupportedRoadPoints as failure:
+            keep = np.ones(len(xy), dtype=bool)
+            keep[failure.indices] = False
+            patches = []
+            for index in failure.indices:
+                polygon = shapely.Polygon(xy[index])
+                patch, _ = self.visible_parent_patch(polygon)
+                unsupported_area += polygon.area - shapely.area(shapely.polygons(patch[:,:,:2])).sum()
+                patches.append(patch[:,:,:2])
+            unsupported_count = len(failure.indices)
+            xy = np.concatenate([xy[keep], *patches])
+            if not len(xy):
+                return np.empty((0, 3, 3)), {
+                    'cells': len(cells), 'max_interpolation_gap_m': 0.,
+                    'unsupported_paint_cells_repaired': unsupported_count,
+                    'unsupported_paint_area_removed_m2': float(unsupported_area)}
+            _, _, triangle_parents = self.project(xy.mean(axis=1))
         parents = np.repeat(triangle_parents, 3)
         # Use each visible parent plane for both interior and boundary paint vertices.
         flat_xy = xy.reshape(-1, 2)
@@ -337,12 +394,16 @@ class RoadSurface:
         lifted[winding < 0] = lifted[winding < 0, ::-1]
         keep = np.abs(winding) > 1e-12
         return lifted[keep], {"cells": len(cells), "max_interpolation_gap_m": float(np.max(np.abs(gaps))),
+                              'unsupported_paint_cells_repaired':unsupported_count,
+                              'unsupported_paint_area_removed_m2':float(unsupported_area),
                               'max_before_local_repair_gap_m':raw_gap,
                               'locally_repaired_paint_triangles':int(repair.sum()),
                               "invalid_noded_cells_repaired": int(invalid.sum()),
                               "partition_precision_area_change_m2": precision_area_delta,
                               "partition_overlay_grid_retries": retried_intersections,
+                              "support_overlay_grid_retries": support_grid_retries,
                               "outside_paint_cell_area_removed_m2": clipped_cell_area,
+                              "outside_road_cell_area_removed_m2": outside_road_cell_area,
                               "min_interpolation_gap_m": float(gaps.min()),
                               "crossing_plane_partitions": len(cuts),
                               "numerical_sliver_triangles_removed": sliver_count,

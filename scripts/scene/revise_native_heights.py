@@ -97,7 +97,7 @@ def revise(before,after,roads,output):
             if lane['source']=='av2':raise ValueError('Observed AV2 Z changed: '+key)
             deltas[key]=(grid,dz)
     mapping=json.loads((roads/'road_lane_ids.json').read_text())
-    profiles={};geometries={};old_geometries={};section_changes=[]
+    profiles={};grouped_profiles={};geometries={};old_geometries={};section_changes=[]
     def geometry(key):
         if key not in geometries:
             if key.startswith('bridge:'):
@@ -127,6 +127,7 @@ def revise(before,after,roads,output):
         if not any(p['source_lane_id']in deltas for r in records for p in r['source_chain']):continue
         samples=section['samples'];widths=np.asarray([s['widths_m']for s in samples]);corrections=[]
         reference_record=next(r for r in records if r['id']==section['reference_source_lane_id'])
+        previous_reference=fit_lane(deepcopy(reference_record),1.)[0]
         for i,record in enumerate(records):
             at=np.asarray([s['source_center_chord_stations_m'][i]for s in samples]);corrections.append(record_delta(record,at))
             xyz=np.asarray(record['centerline']);line=LineString(xyz[:,:2]);grid=np.r_[0.,np.linalg.norm(np.diff(xyz[:,:2],axis=0),axis=1).cumsum()]
@@ -149,12 +150,14 @@ def revise(before,after,roads,output):
         boundary_delta=np.c_[dz[:,0],shared,dz[:,-1]]
         reference=fit_lane(reference_record,1.)[0];start,end=section['reference_source_interval_m']
         for sample,change in zip(samples,boundary_delta):
-            sample['reference_xyz'][2]=float(reference.elevations(start+sample['s_m']))
+            station=start+sample['s_m']
+            sample['reference_xyz'][2]+=float(reference.elevations(station)-previous_reference.elevations(station))
             sample['boundary_z_m']=(np.asarray(sample['boundary_z_m'])+change).tolist()
         parts=section.get('native_sections',[dict(road_id=section['source_lanes'][0]['road_id'],start_m=0.,end_m=end-start)])
         for part in parts:
             rid=part['road_id'];low,high=start+part['start_m'],start+part['end_m']
-            profiles[rid]=stable_elevation_rows(reference.elevation_rows(low,high,0),high-low)[0]
+            grouped_profiles[rid]=(previous_reference.elevation_rows(low,high,0),
+                                   reference.elevation_rows(low,high,0),high-low)
         section_changes.append(dict(source_road_id=section['source_lanes'][0]['road_id'],maximum_boundary_z_change_m=float(abs(boundary_delta).max())))
     affected_pieces={}
     for rid,meta in mapping['roads'].items():
@@ -164,11 +167,14 @@ def revise(before,after,roads,output):
     original_profiles={}
     for _,element in etree.iterparse(str(roads/'roads.xodr'),events=('end',),tag='road',huge_tree=True):
         rid=int(element.get('id'))
-        if rid in affected_pieces:
+        if rid in affected_pieces or rid in grouped_profiles:
             original_profiles[rid]=[tuple(float(row.get(k))for k in ('s','a','b','c','d'))
                 for row in element.findall('elevationProfile/elevation')] or [(0.,0.,0.,0.,0.)]
         element.clear()
         while element.getprevious()is not None:del element.getparent()[0]
+    for rid,(previous_reference,revised_reference,length) in grouped_profiles.items():
+        rows=add_profile_delta(original_profiles[rid],previous_reference,revised_reference,0.,length)
+        profiles[rid]=stable_elevation_rows(rows,length)[0]
     retained_intervals=[]
     for rid,pieces in affected_pieces.items():
         cursor=0.;rows=[]
@@ -205,6 +211,7 @@ def revise(before,after,roads,output):
         native_graph_XY_widths_and_permissions_unchanged=True,
         unchanged_native_source_intervals_retained=retained_intervals,
         individual_profile_update="Existing native polynomial plus exact revised-minus-previous source polynomial; prior contact corrections retained.",
+        grouped_profile_update="Existing native polynomial and reference samples plus revised-minus-previous group reference; prior contact corrections retained.",
         method=__doc__,scope='Z encoding update. Re-sample affected native surfaces and verify physical joins and driving.')
     (output/'height_revision.json').write_text(json.dumps(report,indent=2)+'\n')
     print({k:v for k,v in report.items()if k not in ['changed_source_lane_ids','changed_native_road_ids','changed_group_sections','unchanged_native_source_intervals_retained','method']},flush=True)

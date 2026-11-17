@@ -39,8 +39,10 @@ def main():
     node_file = a.output/'controllers.nod.xml'; root = controller_nodes(association['groups'], review['phase_layout'])
     ET.indent(root); ET.ElementTree(root).write(node_file, encoding='utf-8', xml_declaration=True)
     network = a.reuse_control_network or a.output/'control.net.xml'
+    all_red_seconds = float(review['all_red_s'])
+    all_red_argument = str(int(all_red_seconds)) if all_red_seconds.is_integer() else str(all_red_seconds)
     command = [str(a.netconvert), '--sumo-net-file', str(a.network), '--node-files', str(node_file),
-        '--tls.layout', review['phase_layout'], '--tls.allred.time', str(review['all_red_s']), '--output-file', str(network)]
+        '--tls.layout', review['phase_layout'], '--tls.allred.time', all_red_argument, '--output-file', str(network)]
     if not a.reuse_control_network:
         env = dict(os.environ)
         for name in ('LD_LIBRARY_PATH', 'LD_PRELOAD', 'PROJ_LIB', 'PROJ_DATA', 'GDAL_DATA'):

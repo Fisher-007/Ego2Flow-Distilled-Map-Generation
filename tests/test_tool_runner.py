@@ -63,6 +63,37 @@ class ToolRunnerTests(unittest.TestCase):
         self.assertEqual(read_json(record / 'result.json')['exit_code'], 0)
         self.assertEqual(read_json(record / 'command.json')['cwd'], str(ROOT))
 
+    def test_graph_tool_retains_trajectory_coverage_until_all_views_pass(self):
+        graph, scene = self.root / 'graph.json', self.root / 'scene.json'
+        write_json(scene, {'lanes': [], 'fusion_map': {'lanes': []}})
+        write_json(graph, dict(source_scene=str(scene), nodes=[dict(id='crossing', kind='paint')],
+                               edges=[], decisions=[]))
+
+        def invoke(action, *arguments):
+            command = [sys.executable, str(ROOT / 'run_tool.py'), 'run', '--config', str(self.path),
+                       '--tool', 'information_graph', '--', action, '--graph', str(graph), *arguments]
+            result = subprocess.run(command, cwd=self.root, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            return json.loads(result.stdout)
+
+        invoke('decide', '--id', 'crossing', '--choice', 'retain', '--reason', 'Source-visible crossing',
+               '--properties', 'native_visibility', 'complete_window_coverage',
+               '--review-view', 'approach', '--review-view', 'departure')
+        compiled = invoke('compile')
+        self.assertEqual(compiled['native_objects'][0]['review_views'], ['approach', 'departure'])
+        realization = self.root / 'realization.json'
+        item = dict(source_id='crossing', verified_properties=dict(native_visibility=True,
+                    complete_window_coverage=True), view_checks=[dict(view_id='approach', passed=True,
+                    source_image='source_approach.jpg', native_image='native_approach.png')])
+        write_json(realization, dict(objects=[item]))
+        self.assertEqual(invoke('review', '--realization', str(realization))['pending'], 1)
+        self.assertEqual(invoke('compile')['unresolved'][0]['pending_properties'], ['complete_window_coverage'])
+        item['view_checks'].append(dict(view_id='departure', passed=True,
+                                       source_image='source_departure.jpg', native_image='native_departure.png'))
+        write_json(realization, dict(objects=[item]))
+        self.assertEqual(invoke('review', '--realization', str(realization))['pending'], 0)
+        self.assertEqual(invoke('compile')['unresolved'], [])
+
     def test_initialize_copies_workspace_and_uses_private_native_project(self):
         carla = self.root / 'carla'
         project = carla / 'Unreal/CarlaUE4'
@@ -75,9 +106,13 @@ class ToolRunnerTests(unittest.TestCase):
         (carla / 'Util/BuildTools').mkdir(parents=True)
         (carla / 'Util/BuildTools/Import.py').write_text('# synthetic')
         self.raw['software']['carla_root'] = str(carla)
+        package = self.root / 'editor-package'
+        write_json(package / 'MapBuilderEditorTools.uplugin', {'synthetic': True})
+        (project / 'Plugins/StockPlugin').mkdir()
+        self.raw['software']['editor_tools_package'] = str(package)
         write_json(self.path, self.raw)
         source = self.root / 'source'
-        for name in ('map_generation', 'map_testing', 'scripts', 'native', 'examples', 'configs/workflows'):
+        for name in ('map_generation', 'map_testing', 'scripts', 'native', 'examples', 'configs/workflows', 'configs/scene'):
             shutil.copytree(ROOT / name, source / name, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
         with patch('build_map.ROOT', source):
             workflow = initialize(load_config(self.path))
@@ -86,10 +121,17 @@ class ToolRunnerTests(unittest.TestCase):
         self.assertEqual(workflow.config['environment']['CARLA_ROOT'], str(private))
         self.assertTrue((private / 'Unreal/CarlaUE4/Content/Carla').is_symlink())
         self.assertFalse((private / 'Unreal/CarlaUE4/Config').is_symlink())
+        plugins = private / 'Unreal/CarlaUE4/Plugins'
+        self.assertFalse(plugins.is_symlink())
+        self.assertEqual((plugins / 'MapBuilderEditorTools').resolve(), package)
+        self.assertEqual((plugins / 'StockPlugin').resolve(), project / 'Plugins/StockPlugin')
+        self.assertFalse((project / 'Plugins/MapBuilderEditorTools').exists())
         spec = launch_spec(workflow.config, 'generate_corridor', ['--help'])
         self.assertEqual(spec['cwd'], str(self.root / 'run/workspace'))
         self.assertEqual(spec['environment']['PYTHONPATH'], spec['cwd'])
         self.assertTrue((Path(spec['cwd']) / 'map_testing/dynamic.py').is_file())
+        self.assertEqual(read_json(workflow.workspace / 'configs/scene/native_vehicle_profiles.json'),
+                         read_json(ROOT / 'configs/scene/native_vehicle_profiles.json'))
         self.assertFalse((workflow.workspace / 'docs').exists())
         request = workflow.request()
         self.assertNotIn('docs/', json.dumps(request.messages))

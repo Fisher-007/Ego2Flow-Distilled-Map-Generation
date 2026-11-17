@@ -51,16 +51,20 @@ def build(condition, output):
         faces.append(list(range(n,n+4)));indices.append(1)
     active=set()
     for state,position in q['native_state_positions'].items():
-        i=int(position)-1;active.add(i);vertices=[];faces=[];indices=[]
-        disc(centers[i],radii[i],vertices,faces,indices)
-        glyph=q.get('native_state_glyphs',{}).get(state,'arrow')
-        if glyph=='round':
-            disc(centers[i],radii[i]*.94,vertices,faces,indices,depth=.001,material_index=1)
-        elif glyph=='arrow':
-            for a,b in g['arrow_segments_viewer_left_up']:
-                ribbon(centers[i],radii[i],a,b,vertices,faces,indices)
-        else:
-            raise ValueError('Unknown explicit native signal glyph: '+str(glyph))
+        positions=position if isinstance(position,list) else [position]
+        vertices=[];faces=[];indices=[]
+        for lens_position in positions:
+            i=int(lens_position)-1;active.add(i)
+            disc(centers[i],radii[i],vertices,faces,indices)
+            glyph=q.get('native_state_glyphs',{}).get(state,'arrow')
+            if isinstance(glyph,dict):glyph=glyph[str(lens_position)]
+            if glyph=='round':
+                disc(centers[i],radii[i]*.94,vertices,faces,indices,depth=.001,material_index=1)
+            elif glyph=='arrow':
+                for a,b in g['arrow_segments_viewer_left_up']:
+                    ribbon(centers[i],radii[i],a,b,vertices,faces,indices)
+            else:
+                raise ValueError('Unknown explicit native signal glyph: '+str(glyph))
         object_mesh('SignalFace_'+state,vertices,faces,indices)
     vertices=[];faces=[];indices=[]
     for i,(c,r)in enumerate(zip(centers,radii)):

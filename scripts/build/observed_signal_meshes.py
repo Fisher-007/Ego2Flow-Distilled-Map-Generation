@@ -64,11 +64,21 @@ def install_display_meshes(unreal, settings, components):
     center_checks=[]
     for state,pos in manifest['native_state_positions'].items():
         c=components[state+'Light'];actual=emitter_position(c)
-        target=manifest['geometry']['lens_centers_local_m'][int(pos)-1]
+        extra={}
+        if isinstance(pos,list):
+            # One native event controls the whole face mesh. Its bounds center
+            # lies between apertures and is not a measured individual lamp.
+            entry=selected[state+'Light'][2]
+            low,high=entry['local_bounds_m']
+            target=[(low[i]+high[i])*.5 for i in range(3)]
+            extra=dict(center_kind='composite_mesh_bounds',
+                source_lens_centers_local_m=[manifest['geometry']['lens_centers_local_m'][int(p)-1] for p in pos])
+        else:
+            target=manifest['geometry']['lens_centers_local_m'][int(pos)-1]
         desired=[target[0]*100,-target[1]*100,target[2]*100]
         error=math.sqrt(sum((a-b)**2 for a,b in zip(actual,desired)))/100
         center_checks.append(dict(state=state,position=pos,expected_local_m=target,
-            actual_local_m=[actual[0]/100,-actual[1]/100,actual[2]/100],bounds_center_error_m=error))
+            actual_local_m=[actual[0]/100,-actual[1]/100,actual[2]/100],bounds_center_error_m=error,**extra))
     if max(r['bounds_center_error_m']for r in center_checks)>.002:
         raise RuntimeError('Source display native centers changed: '+str(center_checks))
     return dict(meshes=records,centers=center_checks,source_manifest=settings['display_mesh_manifest'],

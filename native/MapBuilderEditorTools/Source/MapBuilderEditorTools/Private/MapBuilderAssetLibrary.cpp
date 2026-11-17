@@ -1,4 +1,11 @@
 #include "MapBuilderAssetLibrary.h"
+#include "UObject/UnrealType.h"
+#include "Engine/Blueprint.h"
+#include "EdGraphSchema_K2.h"
+#include "K2Node_CallFunction.h"
+#include "K2Node_ComponentBoundEvent.h"
+#include "Kismet2/BlueprintEditorUtils.h"
+#include "Kismet2/KismetEditorUtilities.h"
 #include "AssetToolsModule.h"
 #include "IAssetTools.h"
 #include "Modules/ModuleManager.h"
@@ -50,7 +57,7 @@ bool UMapBuilderAssetLibrary::RepeatStaticMesh(UStaticMesh* Source, UStaticMesh*
     Destination->Build(false);
     Destination->PostEditChange();
     Destination->MarkPackageDirty();
-    UE_LOG(LogTemp, Display, TEXT("MAP repeated mesh %s: %d copies, %d vertices, %d material slots"),
+    UE_LOG(LogTemp, Display, TEXT("Map Generation repeated mesh %s: %d copies, %d vertices, %d material slots"),
         *Destination->GetPathName(), Copies.Num(), ExpectedVertices, Destination->StaticMaterials.Num());
     return true;
 }
@@ -83,4 +90,89 @@ bool UMapBuilderAssetLibrary::CopySimpleCollision(UStaticMesh* Source, UStaticMe
     Destination->PostEditChange();
     Destination->MarkPackageDirty();
     return true;
+}
+
+// Bind component overlap events to native handlers in the Blueprint event graph.
+bool UMapBuilderAssetLibrary::ConfigureBlueprintOverlapCallbacks(UObject* BlueprintAsset, FName TriggerComponent, FName ReceiverGetter, FName BeginFunction, FName EndFunction)
+{
+    UBlueprint* Blueprint = Cast<UBlueprint>(BlueprintAsset);
+    if (!Blueprint || !Blueprint->GeneratedClass || Blueprint->UbergraphPages.Num() == 0)
+    {
+        return false;
+    }
+    FObjectProperty* Trigger = FindFProperty<FObjectProperty>(Blueprint->GeneratedClass, TriggerComponent);
+    UFunction* GetterFunction = Blueprint->GeneratedClass->FindFunctionByName(ReceiverGetter);
+    FObjectProperty* Receiver = GetterFunction ? CastField<FObjectProperty>(GetterFunction->GetReturnProperty()) : nullptr;
+    if (!Trigger || !Receiver || !GetterFunction->HasAnyFunctionFlags(FUNC_BlueprintPure))
+    {
+        return false;
+    }
+    UEdGraph* Graph = Blueprint->UbergraphPages[0];
+    const UEdGraphSchema_K2* Schema = GetDefault<UEdGraphSchema_K2>();
+    Blueprint->Modify();
+    Graph->Modify();
+    const FName Events[] = { TEXT("OnComponentBeginOverlap"), TEXT("OnComponentEndOverlap") };
+    const FName Functions[] = { BeginFunction, EndFunction };
+    for (int32 Index = 0; Index < 2; ++Index)
+    {
+        FMulticastDelegateProperty* EventProperty = FindFProperty<FMulticastDelegateProperty>(Trigger->PropertyClass, Events[Index]);
+        UFunction* Function = Receiver->PropertyClass->FindFunctionByName(Functions[Index]);
+        if (!EventProperty || !Function)
+        {
+            return false;
+        }
+        UK2Node_ComponentBoundEvent* Event = nullptr;
+        for (UEdGraphNode* Node : Graph->Nodes)
+        {
+            UK2Node_ComponentBoundEvent* Candidate = Cast<UK2Node_ComponentBoundEvent>(Node);
+            if (Candidate && Candidate->ComponentPropertyName == TriggerComponent && Candidate->DelegatePropertyName == Events[Index])
+            {
+                Event = Candidate;
+                break;
+            }
+        }
+        if (!Event)
+        {
+            FGraphNodeCreator<UK2Node_ComponentBoundEvent> Creator(*Graph);
+            Event = Creator.CreateNode();
+            Event->InitializeComponentBoundEventParams(Trigger, EventProperty);
+            Creator.Finalize();
+        }
+        FGraphNodeCreator<UK2Node_CallFunction> GetterCreator(*Graph);
+        UK2Node_CallFunction* Getter = GetterCreator.CreateNode();
+        Getter->SetFromFunction(GetterFunction);
+        GetterCreator.Finalize();
+        FGraphNodeCreator<UK2Node_CallFunction> CallCreator(*Graph);
+        UK2Node_CallFunction* Call = CallCreator.CreateNode();
+        Call->SetFromFunction(Function);
+        CallCreator.Finalize();
+        Getter->NodePosX = Event->NodePosX + 300;
+        Getter->NodePosY = Event->NodePosY + 250;
+        Call->NodePosX = Event->NodePosX + 600;
+        Call->NodePosY = Event->NodePosY;
+        UEdGraphPin* Then = Event->FindPin(UEdGraphSchema_K2::PN_Then);
+        Then->BreakAllPinLinks();
+        if (!Schema->TryCreateConnection(Then, Call->FindPin(UEdGraphSchema_K2::PN_Execute)) ||
+            !Schema->TryCreateConnection(Getter->FindPin(UEdGraphSchema_K2::PN_ReturnValue), Call->FindPin(UEdGraphSchema_K2::PN_Self)))
+        {
+            return false;
+        }
+        for (UEdGraphPin* Pin : Call->Pins)
+        {
+            if (Pin->Direction != EGPD_Input || Pin->PinName == UEdGraphSchema_K2::PN_Execute || Pin->PinName == UEdGraphSchema_K2::PN_Self)
+            {
+                continue;
+            }
+            const FName EventPinName = Pin->PinName == TEXT("OverlappedComp") ? FName(TEXT("OverlappedComponent")) : Pin->PinName;
+            UEdGraphPin* EventPin = Event->FindPin(EventPinName);
+            if (!EventPin || !Schema->TryCreateConnection(EventPin, Pin))
+            {
+                return false;
+            }
+        }
+    }
+    FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Blueprint);
+    FKismetEditorUtilities::CompileBlueprint(Blueprint);
+    Blueprint->MarkPackageDirty();
+    return Blueprint->Status != BS_Error;
 }

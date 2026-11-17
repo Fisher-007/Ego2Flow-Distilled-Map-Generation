@@ -74,9 +74,27 @@ def lane_points(scene):
     return np.asarray(points), labels, runs
 
 
+def projection_points(scene, additional_source_landmarks=None):
+    """Append explicitly supplied source vertices already in the SceneIR frame."""
+    points, labels, runs = lane_points(scene)
+    lane_count = len(points)
+    if additional_source_landmarks:
+        extra = np.asarray([item["local_xyz_m"] for item in additional_source_landmarks], dtype=float)
+        points = np.concatenate([points.reshape((-1, 3)), extra], axis=0)
+        labels = labels + [item["id"] for item in additional_source_landmarks]
+        # Independent source points do not define a new line or road boundary.
+        runs = runs + [(lane_count + i, lane_count + i + 1, "source:" + item["kind"])
+                       for i, item in enumerate(additional_source_landmarks)]
+    return points, labels, runs, lane_count
+
+
 def overlay(image, uv, valid, runs):
     result = image.copy()
     for start, end, side in runs:
+        if side.startswith("source:"):
+            if valid[start]:
+                cv2.circle(result, tuple(np.rint(uv[start]).astype(int)), 3, (210, 40, 210), -1)
+            continue
         color = (30, 220, 40) if side == "left_boundary" else (240, 180, 30)
         for i in range(start, end - 1):
             if valid[i] and valid[i + 1]:
@@ -84,7 +102,8 @@ def overlay(image, uv, valid, runs):
     return result
 
 
-def prepare(scene, log_dir, output, timestamp=None, camera_name=CAMERA, log_registration=None):
+def prepare(scene, log_dir, output, timestamp=None, camera_name=CAMERA, log_registration=None,
+            additional_source_landmarks=None):
     if log_registration is None:log_registration=source_log_registration(scene,log_dir.name)
     requested_timestamp = timestamp is not None
     frame = LocalFrame(scene["coordinates"]["city"], scene["coordinates"]["origin_city_xyz"])
@@ -124,7 +143,7 @@ def prepare(scene, log_dir, output, timestamp=None, camera_name=CAMERA, log_regi
     city_se3_camera = city_se3_ego.compose(camera.ego_SE3_cam)
     transform, expected = camera_transform(city_se3_camera, frame)
     render_k, width, height, fov, map_x, map_y = render_intrinsics(camera.intrinsics.K, camera.width_px, camera.height_px)
-    local_points, labels, runs = lane_points(scene)
+    local_points, labels, runs, lane_count = projection_points(scene, additional_source_landmarks)
     ego_points = city_se3_ego.inverse().transform_point_cloud(frame.local_to_city(local_points))
     with np.errstate(divide="ignore", invalid="ignore"):
         av2_uv, av2_cam_points, av2_valid = camera.project_ego_to_img(ego_points)
@@ -132,14 +151,14 @@ def prepare(scene, log_dir, output, timestamp=None, camera_name=CAMERA, log_regi
         raw_uv, _ = project_carla(local_points, transform, render_k)
     valid = av2_valid & (av2_cam_points[:, 2] > 2)
     if int(valid.sum()) < 6:
-        raise ValueError("Selected view has fewer than six visible source lane landmarks")
+        raise ValueError("Selected view has fewer than six source landmarks in the camera frustum")
     ray_map = render_k @ np.linalg.inv(camera.intrinsics.K)
     expected_raw = np.column_stack([av2_uv[valid], np.ones(int(valid.sum()))]) @ ray_map.T
     pixel_error = np.linalg.norm(av2_uv[valid] - carla_uv[valid], axis=1)
     raw_error = np.linalg.norm(raw_uv[valid] - expected_raw[:, :2], axis=1)
     actual = np.asarray(transform.get_matrix())
     geometry_checks = {
-        "visible_lane_landmarks": int(valid.sum()),
+        "visible_lane_landmarks": int(valid[:lane_count].sum()),
         "rotation_determinant": float(np.linalg.det(expected[:3, :3])),
         "rotation_roundtrip_max_abs": float(np.max(np.abs(actual[:3, :3] - expected[:3, :3]))),
         "translation_roundtrip_max_m": float(np.max(np.abs(actual[:3, 3] - expected[:3, 3]))),
@@ -150,7 +169,17 @@ def prepare(scene, log_dir, output, timestamp=None, camera_name=CAMERA, log_regi
         "translation_tolerance_m": 1e-3,
         "projection_tolerance_px": .1,
     }
-    # Use submillimeter and pixel-space bounds for float32 camera registration.
+    if additional_source_landmarks:
+        by_kind = {}
+        for i, item in enumerate(additional_source_landmarks):
+            count = by_kind.setdefault(item["kind"], {"provided": 0, "in_camera_frustum": 0})
+            count["provided"] += 1
+            count["in_camera_frustum"] += int(valid[lane_count + i])
+        geometry_checks["additional_source_landmarks_by_kind"] = by_kind
+        geometry_checks["source_landmarks_in_camera_frustum"] = int(valid.sum())
+    # CARLA serializes world transforms through float32. At kilometre-scale
+    # city coordinates, a 10-micrometre round-trip bound is below its precision.
+    # Keep explicit sub-millimetre and one-tenth-pixel calibration requirements.
     geometry_checks["passed"] = bool(geometry_checks["rotation_roundtrip_max_abs"] < 1e-6
         and geometry_checks["translation_roundtrip_max_m"] < geometry_checks["translation_tolerance_m"]
         and max(pixel_error.max(), raw_error.max()) < geometry_checks["projection_tolerance_px"]
@@ -181,10 +210,20 @@ def prepare(scene, log_dir, output, timestamp=None, camera_name=CAMERA, log_regi
             "Geometry uses the official AV2 pinhole calibration and exact camera timestamp pose; no additional distortion is inferred.",
             "CARLA renders a symmetric overscan K; bilinear remapping reproduces AV2 pixel rays, not identical photometry or subpixel sampling.",
             "Source lane overlays check coordinate/projection consistency, not visibility, scene reconstruction accuracy, or pixel alignment of rendered assets.",
-            "Static camera only: lighting, traffic and materials are not reconstructed from the real image. Only map appearance is inspected here.",
+            "Static camera only: lighting, traffic and materials are not reconstructed from the real image. No policy or benchmark evaluation is performed.",
             "Real and simulated signal phases are not aligned by this script; a visible lamp needs separate observation-based matching.",
         ],
     }
+    if additional_source_landmarks:
+        metadata["additional_source_landmarks"] = [
+            dict(item, in_camera_frustum=bool(valid[lane_count + i]))
+            for i, item in enumerate(additional_source_landmarks)]
+        for probe, i in zip(metadata["projection_landmarks"], probes):
+            if i >= lane_count:
+                probe["source_evidence"] = additional_source_landmarks[i - lane_count]
+        metadata["limitations"].append(
+            "Additional source vertices retain their supplied provenance and registered SceneIR coordinates. "
+            "Their frustum inclusion checks projection geometry; image visibility and reconstructed appearance require review.")
     output.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(image_path, output / "real.jpg")
     cv2.imwrite(str(output / "real_projection.png"), overlay(real, av2_uv, valid, runs))
@@ -196,7 +235,7 @@ def prepare(scene, log_dir, output, timestamp=None, camera_name=CAMERA, log_regi
 
 def render(metadata, transform, remap, projections, output, port, expected_map, warmup_frames,
            capture_gbuffers=False, capture_semantics=False, capture_depth=False,
-           runtime=None):
+           runtime=None, photometric_attributes=None):
     if runtime is None:
         client = carla.Client("127.0.0.1", port)
         client.set_timeout(60.0)
@@ -223,7 +262,16 @@ def render(metadata, transform, remap, projections, output, port, expected_map, 
                       "lens_k": "0", "lens_kcube": "0", "enable_postprocess_effects": "True",
                       "motion_blur_intensity": "0", "lens_flare_intensity": "0",
                       "bloom_intensity": "0", "chromatic_aberration_intensity": "0"}
-        # Keep lighting postprocessing enabled and disable lens effects individually.
+        allowed_photometric = {"exposure_mode", "exposure_min_bright", "exposure_max_bright",
+                               "exposure_compensation", "exposure_speed_up", "exposure_speed_down",
+                               "shutter_speed", "iso", "fstop", "temp", "tint", "gamma"}
+        overrides = photometric_attributes or {}
+        if set(overrides) - allowed_photometric:
+            raise ValueError("Photometric profile contains non-photometric camera attributes")
+        attributes.update({key: str(value) for key, value in overrides.items()})
+        # In CARLA 0.9.16 disabling the entire postprocess flag also disables
+        # lighting and shadows. Keep it enabled; disable optional lens effects
+        # individually while retaining lens_k=0 for the calibrated pinhole rays.
         for key, value in attributes.items():
             blueprint.set_attribute(key, value)
         sensor = world.spawn_actor(blueprint, transform)
@@ -396,8 +444,11 @@ def main():
     parser.add_argument("--log-dir", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--port", type=int, default=23000)
-    parser.add_argument("--timestamp", type=int, help="Exact ring_front_center image timestamp in nanoseconds")
-    parser.add_argument("--prepare-only", action="store_true", help="Prepare geometry and projection checks on CPU")
+    parser.add_argument("--timestamp", type=int, help="Exact selected camera image timestamp in nanoseconds")
+    parser.add_argument("--camera", default=CAMERA, help="Official AV2 camera name")
+    parser.add_argument("--source-projection-landmarks", type=Path,
+                        help="JSON with points: original source vertices, IDs, provenance and local_xyz_m in the SceneIR frame")
+    parser.add_argument("--prepare-only", action="store_true", help="CPU geometry/projection checks; never connect to CARLA")
     parser.add_argument("--expected-map", required=True)
     parser.add_argument("--warmup-frames", type=int, default=20)
     parser.add_argument("--gbuffers", action="store_true", help="Record synchronized normals and material buffers for appearance diagnosis")
@@ -405,7 +456,11 @@ def main():
     args = parser.parse_args()
     if args.warmup_frames < 0:
         parser.error("--warmup-frames must be nonnegative")
-    metadata, transform, remap, projections = prepare(json.loads(args.scene.read_text()), args.log_dir, args.output, args.timestamp)
+    source_landmarks = (json.loads(args.source_projection_landmarks.read_text())["points"]
+                        if args.source_projection_landmarks else None)
+    metadata, transform, remap, projections = prepare(
+        json.loads(args.scene.read_text()), args.log_dir, args.output, args.timestamp,
+        camera_name=args.camera, additional_source_landmarks=source_landmarks)
     result = {"timestamp_ns": metadata["timestamp_ns"], "geometry_checks": metadata["geometry_checks"]}
     if not args.prepare_only:
         result["render"] = render(metadata, transform, remap, projections, args.output, args.port, args.expected_map,

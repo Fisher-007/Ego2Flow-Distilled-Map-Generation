@@ -133,7 +133,7 @@ def configure(map_path,conditions_file,output):
     records=[]
     for spec in specs:
         source_face=spec.get('source_face_asset')
-        category = 'TrafficLight' if spec['kind'] in ('pedestrian_stop_display', 'pedestrian_source_display') else 'TrafficSign'
+        category = 'TrafficLight' if spec['kind'] in ('pedestrian_stop_display', 'pedestrian_source_display', 'traffic_signal_source_display') else 'TrafficSign'
         folder=map_path.rsplit('/Maps/',1)[0]+'/Static/'+category+'/ObservedControls'
         mesh=load_observed_face(unreal,spec,folder) if source_face else lib.load_asset(paths[spec['kind']])
         b=mesh.get_bounds();o,e=b.origin,b.box_extent
@@ -170,15 +170,17 @@ def configure(map_path,conditions_file,output):
             pole=lib.load_asset('/Engine/BasicShapes/Cylinder');base=spec['ground_z_m'];top=spec.get('pole_top_z_m',z+spec['height_m']/2)
             support=level.spawn_actor_from_object(pole,unreal.Vector(100*(x-normal[0]*.055),-100*(y-normal[1]*.055),50*(base+top)))
             support.set_actor_label(label+'_pole');support.set_actor_scale3d(unreal.Vector(.055,.055,top-base))
+        from map_generation.source_sign_mounting import resolve_mounting
+        mounted_segments, mounting = resolve_mounting(spec, specs)
         supports = []
-        if spec.get('support_segments'):
+        if mounted_segments:
             from scripts.build.install_observed_signal_heads import place_mast
             supports = place_mast(unreal, dict(signal_id=spec['id'],
-                support_segments=spec['support_segments'],
+                support_segments=mounted_segments,
                 mast_support=dict(ground_support_evidence=spec.get('support_reference'))),
                 label_prefix=label+'_support')
         records.append(dict(source_id=spec['id'],asset=mesh.get_path_name(),actor_label=label,
-            support_segments=supports,
+            support_segments=supports, support_mounting=mounting,
             position_local_xyz_m=center,width_m=width,height_m=spec['height_m'],yaw_carla_deg=yaw,
             measured_axes_carla=axes, backing_center_local_xyz_m=back_center if source_face else None,
             backing_asset=backing_mesh.get_path_name() if source_face else None,
@@ -187,6 +189,60 @@ def configure(map_path,conditions_file,output):
     if not level.save_current_level():raise RuntimeError('Source sign installation could not be saved')
     Path(output).write_text(json.dumps(dict(map=map_path,conditions=conditions_file,objects=records,
         scope='Existing CARLA meshes at source-measured sign faces. Native viewpoint review follows; existing road permissions and controller bindings retained.'),indent=2)+'\n')
+
+
+
+def configure_support_mounts(map_path, conditions_file, report_path, output):
+    """Update only explicitly constrained supports on an existing saved map."""
+    import unreal
+    from map_generation.source_sign_mounting import resolve_mounting
+    from scripts.build.install_observed_signal_heads import place_mast
+    level = unreal.EditorLevelLibrary
+    if not level.load_level(map_path):
+        raise RuntimeError('Cannot load source-sign support target')
+    conditions = json.loads(Path(conditions_file).read_text())
+    specs = [o['native_construction']['settings'] for o in conditions['native_objects']
+             if o['choice'] in ('retain', 'enhance') and
+             o.get('native_construction', {}).get('kind') == 'source_sign_face']
+    report = json.loads(Path(report_path).read_text())
+    by_id = {row['source_id']: row for row in report['objects']}
+    for spec in specs:
+        if not spec.get('support_mounting'):
+            continue
+        segments, mounting = resolve_mounting(spec, specs)
+        item = by_id[spec['id']]
+        labels = {row['label'] for row in item['support_segments']}
+        for actor in list(level.get_all_level_actors()):
+            if actor.get_actor_label() in labels:
+                level.destroy_actor(actor)
+        item['support_segments'] = place_mast(unreal, dict(signal_id=spec['id'],
+            support_segments=segments, mast_support=dict(
+                ground_support_evidence=spec.get('support_reference'))),
+            label_prefix=item['actor_label']+'_support')
+        item['support_mounting'] = mounting
+        item['source_measurement'] = spec
+    if not level.save_current_level():
+        raise RuntimeError('Source support revision could not be saved')
+    report.update(map=map_path, conditions=conditions_file, prior_report=report_path,
+        scope='Only declared support mounting updated; existing face/back meshes, materials and transforms retained. Native source-view review remains required.')
+    Path(output).write_text(json.dumps(report, indent=2)+'\n')
+
+
+def support_measurement(actor):
+    component = actor.get_component_by_class(__import__('unreal').StaticMeshComponent)
+    mesh = component.get_editor_property('static_mesh')
+    bounds = mesh.get_bounds()
+    scale = actor.get_actor_scale3d()
+    p = actor.get_actor_location()
+    axes = actor_axes(actor)
+    offset = frame_offset(__import__('unreal'), axes, bounds.origin, [scale.x, scale.y, scale.z])
+    center = [p.x+offset.x, p.y+offset.y, p.z+offset.z]
+    half = bounds.box_extent.z*scale.z
+    ends = [[(center[i]+sign*half*axes[2][i])/100*( -1 if i==1 else 1)
+             for i in range(3)] for sign in (-1, 1)]
+    return dict(from_local_xyz_m=ends[0], to_local_xyz_m=ends[1],
+        diameter_m=2*bounds.box_extent.x*scale.x/100,
+        collision=str(component.get_collision_profile_name()))
 
 
 def verify(map_path, report_path, output):
@@ -264,6 +320,15 @@ def verify(map_path, report_path, output):
         for support in item.get("support_segments", []):
             if len(actors.get(support["label"],[]))!=1:
                 errors.append(dict(label=support["label"], reason="saved support actor missing or duplicated"))
+            else:
+                actual_support = support_measurement(actors[support['label']][0])
+                error = max(abs(actual_support[k][i]-support[k][i]) for k in
+                    ('from_local_xyz_m', 'to_local_xyz_m') for i in range(3))
+                error = max(error, abs(actual_support['diameter_m']-support['diameter_m']))
+                row.setdefault('supports', []).append(dict(label=support['label'],
+                    actual=actual_support, geometry_error_m=error))
+                if error>1e-4 or actual_support['collision']!='BlockAll':
+                    errors.append(dict(label=support['label'], reason='saved support geometry/collision', actual=actual_support))
         if item.get("source_texture") and (row["face_collision"]!="NoCollision" or row["material"] is None):
             errors.append(dict(label=label, reason="saved source face material or collision", actual=row))
         rows.append(row)

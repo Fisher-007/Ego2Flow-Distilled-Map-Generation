@@ -3112,6 +3112,559 @@
         "The user implements and installs the learned-policy adapter; examples are unimplemented templates.",
         "BasicAgent or a short local traffic check cannot substitute for this learned-policy observation."
       ]
+    },
+    {
+      "id": "prepare_observation_views",
+      "stages": [
+        "source_selection",
+        "information"
+      ],
+      "description": "Select source camera views along the trajectory by distance, heading, and time.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.agent.prepare_observation_views",
+        "environment": "map"
+      },
+      "inputs": [
+        "AV2 source log and observation interval"
+      ],
+      "outputs": [
+        "trajectory views with source images and timestamps"
+      ]
+    },
+    {
+      "id": "render_source_views",
+      "stages": [
+        "static_review",
+        "dynamic_review"
+      ],
+      "description": "Capture calibrated source views with the selected replay assets and weather.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.assets.render_source_views",
+        "environment": "map"
+      },
+      "inputs": [
+        "scene, view selection, native map, optional replay assets and weather"
+      ],
+      "outputs": [
+        "paired view index, camera checks, and actor placement records"
+      ]
+    },
+    {
+      "id": "prepare_complete_source_terrain",
+      "stages": [
+        "coarse"
+      ],
+      "description": "Extend the source DEM sampling domain to retained roads and buildings.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.prepare_complete_source_terrain",
+        "environment": "map"
+      },
+      "inputs": [
+        "coarse scene, city configuration, and data root"
+      ],
+      "outputs": [
+        "source scene and terrain coverage report"
+      ]
+    },
+    {
+      "id": "recover_observed_signs",
+      "stages": [
+        "information",
+        "appearance"
+      ],
+      "description": "Recover selected sign faces and measured mounting geometry from source evidence.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.agent.recover_observed_signs",
+        "environment": "map"
+      },
+      "inputs": [
+        "scene, graph, source log, and selected sign observations"
+      ],
+      "outputs": [
+        "updated graph, conditions, and sign measurements"
+      ]
+    },
+    {
+      "id": "recover_observed_paint",
+      "stages": [
+        "appearance"
+      ],
+      "description": "Project selected source road symbols onto their existing physical support.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.recover_observed_paint",
+        "environment": "map"
+      },
+      "inputs": [
+        "scene, graph, calibrated images, paint selections, and road surfaces"
+      ],
+      "outputs": [
+        "paint meshes, graph conditions, and source projection report"
+      ]
+    },
+    {
+      "id": "compile_reviewed_signal_additions",
+      "stages": [
+        "compile"
+      ],
+      "description": "Add confirmed signal approaches while retaining existing controls.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.compile_reviewed_signal_additions",
+        "environment": "map"
+      },
+      "inputs": [
+        "scene, road metadata, OpenDRIVE, signal bindings, and conditions"
+      ],
+      "outputs": [
+        "updated OpenDRIVE, signal bindings, and construction receipt"
+      ]
+    },
+    {
+      "id": "add_observed_signal_entries",
+      "stages": [
+        "compile"
+      ],
+      "description": "Compile observed signal entries with source programs or observed states.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.add_observed_signal_entries",
+        "environment": "map"
+      },
+      "inputs": [
+        "scene, roads, and entry conditions"
+      ],
+      "outputs": [
+        "OpenDRIVE additions and signal bindings"
+      ]
+    },
+    {
+      "id": "group_observed_signal_entries",
+      "stages": [
+        "compile"
+      ],
+      "description": "Represent observed entries sharing one physical signal and phase program.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.group_observed_signal_entries",
+        "environment": "map"
+      },
+      "inputs": [
+        "scene, roads, entry conditions, and physical groups"
+      ],
+      "outputs": [
+        "grouped signal references and bindings"
+      ]
+    },
+    {
+      "id": "add_observed_stops",
+      "stages": [
+        "compile"
+      ],
+      "description": "Compile source-supported STOP controls and lane references.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.add_observed_stops",
+        "environment": "map"
+      },
+      "inputs": [
+        "scene, road files, and STOP conditions"
+      ],
+      "outputs": [
+        "OpenDRIVE and STOP bindings"
+      ]
+    },
+    {
+      "id": "prepare_source_pedestrian_strips",
+      "stages": [
+        "structure"
+      ],
+      "description": "Construct measured pedestrian strips and curb ramps from source boundaries.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.prepare_source_pedestrian_strips",
+        "environment": "map"
+      },
+      "inputs": [
+        "scene and pedestrian boundary conditions"
+      ],
+      "outputs": [
+        "pedestrian surface geometry and construction report"
+      ]
+    },
+    {
+      "id": "align_native_height_intervals",
+      "stages": [
+        "structure"
+      ],
+      "description": "Update selected native elevation intervals while retaining outside profiles.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.align_native_height_intervals",
+        "environment": "map"
+      },
+      "inputs": [
+        "road files and source support measurements"
+      ],
+      "outputs": [
+        "updated elevation profiles and interval report"
+      ]
+    },
+    {
+      "id": "fit_layered_road_support",
+      "stages": [
+        "structure"
+      ],
+      "description": "Fit selected road support layers to source height constraints.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.fit_layered_road_support",
+        "environment": "map"
+      },
+      "inputs": [
+        "scene, selected layers, and source support measurements"
+      ],
+      "outputs": [
+        "revised road support and geometry report"
+      ]
+    },
+    {
+      "id": "plan_boundary_crossings",
+      "stages": [
+        "information"
+      ],
+      "description": "Prepare crossing display geometry from retained source boundaries.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.plan_boundary_crossings",
+        "environment": "map"
+      },
+      "inputs": [
+        "scene and source crossing selections"
+      ],
+      "outputs": [
+        "crossing display conditions"
+      ]
+    },
+    {
+      "id": "plan_native_crossing_aliases",
+      "stages": [
+        "information"
+      ],
+      "description": "Associate selected source crossings with existing native displays.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.plan_native_crossing_aliases",
+        "environment": "map"
+      },
+      "inputs": [
+        "source crossings and native display observations"
+      ],
+      "outputs": [
+        "crossing ownership and display conditions"
+      ]
+    },
+    {
+      "id": "prepare_parallel_crossings",
+      "stages": [
+        "appearance"
+      ],
+      "description": "Construct source-selected crossing bars and paired boundary paint.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.prepare_parallel_crossings",
+        "environment": "map"
+      },
+      "inputs": [
+        "source crossing conditions"
+      ],
+      "outputs": [
+        "crossing geometry and display report"
+      ]
+    },
+    {
+      "id": "drape_native_crossings",
+      "stages": [
+        "appearance"
+      ],
+      "description": "Drape selected crossing paint over exported native road triangles.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.drape_native_crossings",
+        "environment": "map"
+      },
+      "inputs": [
+        "crossing conditions and native road support"
+      ],
+      "outputs": [
+        "paint mesh and support report"
+      ]
+    },
+    {
+      "id": "export_solid_partitions",
+      "stages": [
+        "compile"
+      ],
+      "description": "Export selected solid partitions with their source transforms.",
+      "entrypoint": {
+        "kind": "blender",
+        "target": "scripts/scene/export_solid_partitions.py",
+        "environment": "blender"
+      },
+      "inputs": [
+        "solid geometry and export specification"
+      ],
+      "outputs": [
+        "partitioned mesh assets"
+      ]
+    },
+    {
+      "id": "probe_road_surface",
+      "stages": [
+        "static_review",
+        "dynamic_review"
+      ],
+      "description": "Measure native support along source road positions.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.probe_road_surface",
+        "environment": "map"
+      },
+      "inputs": [
+        "native map, source roads, and query selection"
+      ],
+      "outputs": [
+        "surface measurements and native alignment report"
+      ]
+    },
+    {
+      "id": "install_revision_assets",
+      "stages": [
+        "compile"
+      ],
+      "description": "Install selected geometry, controls, and materials from compiled revision conditions.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.build.install_direct_revision_assets",
+        "environment": "map"
+      },
+      "inputs": [
+        "revision configuration and compiled conditions"
+      ],
+      "outputs": [
+        "native asset installation and validation reports"
+      ]
+    },
+    {
+      "id": "apply_ground_material_patches",
+      "stages": [
+        "compile"
+      ],
+      "description": "Apply selected ground textures while retaining existing geometry and collision.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.build.apply_ground_material_patches",
+        "environment": "map"
+      },
+      "inputs": [
+        "native map, ground textures, and material bindings"
+      ],
+      "outputs": [
+        "saved material bindings and geometry check"
+      ]
+    },
+    {
+      "id": "prepare_editor_tools",
+      "stages": [
+        "compile"
+      ],
+      "description": "Compile the native editor plugin for the configured CARLA project or a separate package.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.build.prepare_editor_asset_tools",
+        "environment": "map"
+      },
+      "inputs": [
+        "installed CARLA and Unreal paths, optional package selection"
+      ],
+      "outputs": [
+        "compiled editor plugin and build report"
+      ]
+    },
+    {
+      "id": "adjust_surface_response",
+      "stages": [
+        "appearance",
+        "compile"
+      ],
+      "description": "Adjust selected material colors and verify saved component state.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.build.adjust_native_surface_response",
+        "environment": "map"
+      },
+      "inputs": [
+        "native source map and reviewed material gains"
+      ],
+      "outputs": [
+        "new native map and saved-material verification"
+      ]
+    },
+    {
+      "id": "inspect_native_scene",
+      "stages": [
+        "appearance",
+        "static_review"
+      ],
+      "description": "Inspect saved native components, materials, and lighting.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.build.inspect_native_scene",
+        "environment": "map"
+      },
+      "inputs": [
+        "native map asset URI"
+      ],
+      "outputs": [
+        "component, material, and lighting inventory"
+      ]
+    },
+    {
+      "id": "scan_source_crossings",
+      "stages": [
+        "information",
+        "appearance",
+        "static_review"
+      ],
+      "description": "Link source crossings to active native displays.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.scan_source_crossings",
+        "environment": "map"
+      },
+      "inputs": [
+        "source view index, AV2 roots, crossing records, native scene inventory"
+      ],
+      "outputs": [
+        "source-to-display crossing associations"
+      ]
+    },
+    {
+      "id": "retire_duplicate_crossings",
+      "stages": [
+        "appearance",
+        "compile"
+      ],
+      "description": "Apply reviewed source ownership to duplicate crossing displays.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.build.retire_duplicate_crossing_display",
+        "environment": "map"
+      },
+      "inputs": [
+        "reviewed kept/retired mesh names and source evidence"
+      ],
+      "outputs": [
+        "saved display visibility and collision state"
+      ]
+    },
+    {
+      "id": "apply_weather",
+      "stages": [
+        "static_review",
+        "dynamic_review"
+      ],
+      "description": "Apply the configured weather profile to the running map.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.apply_weather",
+        "environment": "map"
+      },
+      "inputs": [
+        "weather profile file, profile ID, native map, and RPC port"
+      ],
+      "outputs": [
+        "applied weather parameters"
+      ]
+    },
+    {
+      "id": "configure_signal_phases",
+      "stages": [
+        "compile"
+      ],
+      "description": "Save reviewed native controller cohorts and verify them after reopening.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.build.configure_native_signal_phases",
+        "environment": "map"
+      },
+      "inputs": [
+        "native map and controller group conditions"
+      ],
+      "outputs": [
+        "saved phase timings and group verification"
+      ]
+    },
+    {
+      "id": "export_native_road_support",
+      "stages": [
+        "compile",
+        "static_review"
+      ],
+      "description": "Read actual native road triangles for support and paint draping.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.build.export_native_road_support",
+        "environment": "map"
+      },
+      "inputs": [
+        "native map and optional component or spatial selection"
+      ],
+      "outputs": [
+        "native support triangles in ENU metres"
+      ]
+    },
+    {
+      "id": "withdraw_inferred_controls",
+      "stages": [
+        "information",
+        "compile"
+      ],
+      "description": "Remove explicitly rejected inferred traffic-control bindings.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.withdraw_inferred_signal_controls",
+        "environment": "map"
+      },
+      "inputs": [
+        "OpenDRIVE, signal bindings, and reviewed removal decisions"
+      ],
+      "outputs": [
+        "revised OpenDRIVE and signal bindings"
+      ]
+    },
+    {
+      "id": "with_source_signal_snapshot",
+      "stages": [
+        "static_review",
+        "dynamic_review"
+      ],
+      "description": "Apply a reviewed signal snapshot while capturing the running map.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.with_source_signal_snapshot",
+        "environment": "map"
+      },
+      "inputs": [
+        "single-state signal bindings, map, port, and capture module arguments"
+      ],
+      "outputs": [
+        "signal binding checks and source-state capture"
+      ]
     }
   ]
 }

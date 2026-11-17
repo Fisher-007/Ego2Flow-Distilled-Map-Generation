@@ -5,6 +5,10 @@ revision. Maintain findings across revisions. Inspect rendered CARLA views throu
 image actions, comparing AV2 camera poses and calibration where available. Cover
 all declared areas, connecting roads, and source/layer transitions.
 
+Inspect the declared trajectory views and their source/native pairs. For graph
+decisions requiring complete_window_coverage, provide the per-view checks in the
+review instructions; a single overview image does not cover the whole trajectory.
+
 Check topology, permissions, lane boundaries, terrain contacts, access and curb
 continuity, sign visibility, control bindings, occlusion, actors, and roadside
 appearance. Trace structure_report and appearance_report from model inputs and

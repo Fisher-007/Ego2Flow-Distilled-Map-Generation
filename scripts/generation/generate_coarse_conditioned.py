@@ -67,7 +67,9 @@ def prepare(scene, seam_id, cfg):
             continue
         normalized = (np.asarray(lane["centerline"])[:, :2] - center) @ rotation.T
         clipped = LineString(normalized).intersection(field)
-        pieces = [p for p in getattr(clipped, "geoms", [clipped]) if p.geom_type == "LineString" and p.length > .1]
+        minimum_length = 1e-7 if lane["id"] in (incoming["id"], outgoing["id"]) else .1
+        pieces = [p for p in getattr(clipped, "geoms", [clipped])
+                  if p.geom_type == "LineString" and p.length > minimum_length]
         if not pieces:
             continue
         # The adapter retains the longest connected in-FOV portion per source lane.

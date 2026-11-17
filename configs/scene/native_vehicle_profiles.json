@@ -1,0 +1,65 @@
+{
+  "scope": "CARLA body-type and livery groups for source-conditioned asset selection. Pickup and minivan groups use available proxy assets; enclosed_suv excludes open-roof bodies.",
+  "special_livery": [
+    "vehicle.dodge.charger_police",
+    "vehicle.dodge.charger_police_2020",
+    "vehicle.ford.ambulance",
+    "vehicle.carlamotors.firetruck",
+    "vehicle.carlamotors.carlacola"
+  ],
+  "box_truck": [
+    "vehicle.carlamotors.european_hgv",
+    "vehicle.mercedes.sprinter"
+  ],
+  "large_vehicle": [
+    "vehicle.carlamotors.european_hgv",
+    "vehicle.mercedes.sprinter"
+  ],
+  "body_features": {
+    "vehicle.carlamotors.european_hgv": [
+      "open_rear_chassis"
+    ],
+    "vehicle.mercedes.sprinter": [
+      "enclosed_cargo"
+    ]
+  },
+  "suv": [
+    "vehicle.nissan.patrol",
+    "vehicle.nissan.patrol_2021",
+    "vehicle.audi.etron",
+    "vehicle.jeep.wrangler_rubicon",
+    "vehicle.mini.cooper_s_2021"
+  ],
+  "sedan": [
+    "vehicle.tesla.model3",
+    "vehicle.lincoln.mkz_2020",
+    "vehicle.lincoln.mkz_2017",
+    "vehicle.chevrolet.impala",
+    "vehicle.ford.crown",
+    "vehicle.dodge.charger_2020",
+    "vehicle.toyota.prius"
+  ],
+  "minivan": [
+    "vehicle.mercedes.sprinter",
+    "vehicle.nissan.patrol_2021"
+  ],
+  "pickup": [
+    "vehicle.nissan.patrol",
+    "vehicle.nissan.patrol_2021"
+  ],
+  "tesla": [
+    "vehicle.tesla.model3"
+  ],
+  "hatchback": [
+    "vehicle.toyota.prius",
+    "vehicle.citroen.c3",
+    "vehicle.nissan.micra",
+    "vehicle.audi.a2",
+    "vehicle.mini.cooper_s"
+  ],
+  "enclosed_suv": [
+    "vehicle.nissan.patrol",
+    "vehicle.nissan.patrol_2021",
+    "vehicle.audi.etron"
+  ]
+}

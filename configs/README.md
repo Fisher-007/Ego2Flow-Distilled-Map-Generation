@@ -20,6 +20,7 @@ Copy `configs/build.example.json` to `configs/build.local.json` and replace the 
 | `input.osm`, `input.terrain_dem` | Paths to existing OSM and DEM files; see [coverage requirements](../docs/INPUTS.md#supporting-sources) |
 | `input.allow_download` | `true` to allow downloads of missing public data; `false` to use only local inputs |
 | `software` | Installed interpreters, model weights, and native software paths |
+| `software.editor_tools_package` | Optional directory containing a separately built `MapBuilderEditorTools.uplugin`; see [native setup](../docs/ENVIRONMENT.md#carla-and-unreal) |
 | `resources` | Physical GPU index, CPU list, RPC port, and thread count |
 | `environment` | Host-specific display, Vulkan, and other runtime variables |
 | `dynamic_policy` | Configure the learned-policy adapter's `name`, `command`, `cwd`, and `config`; see [Adapter API](../docs/ADAPTERS.md#command-configuration) |

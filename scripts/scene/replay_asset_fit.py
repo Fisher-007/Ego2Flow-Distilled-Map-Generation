@@ -33,6 +33,26 @@ class Surface:
         box=row['carla_box_pose'];position=np.array(box['center_xyz_m']);R=np.array(box['rotation_matrix'])
         yaw=math.atan2(R[1,0],R[0,0]);forward=np.array([math.cos(yaw),math.sin(yaw)]);side=np.array([-forward[1],forward[0]])
         ext=np.array([actor.bounding_box.extent.x,actor.bounding_box.extent.y,actor.bounding_box.extent.z])
+        if row.get('category') == 'PEDESTRIAN':
+            # A pedestrian's observed body orientation is not a wheel plane.
+            # Translate the proxy to the source-selected support under its centre;
+            # retain the complete observed rotation and record footprint gaps.
+            source_bottom=position[2]-abs(R[2])@np.asarray(row['dimensions_lwh_m'])/2
+            z=float(self.heights((position[:2]*[1.,-1.])[None],source_bottom)[0])
+            if not np.isfinite(z):return actor_pose(box,actor.bounding_box),box,{'applied':False,'reason':'Pedestrian centre support missing; source pose retained'}
+            target=position.copy();target[2]=z+abs(R[2])@ext+.005
+            target_box={'center_xyz_m':target.tolist(),'rotation_matrix':R.tolist()}
+            corners=np.array([[sx*ext[0],sy*ext[1],-ext[2]] for sx,sy in [(-1,-1),(-1,1),(1,-1),(1,1)]])
+            support=target+corners@R.T
+            ground=self.heights(support[:,:2]*[1.,-1.],support[:,2])
+            gaps=[float(q) if np.isfinite(q) else None for q in support[:,2]-ground]
+            return actor_pose(target_box,actor.bounding_box),target_box,{'applied':True,
+                'method':'pedestrian_source_orientation_with_centre_support',
+                'source_center_delta_z_m':float(target[2]-position[2]),
+                'source_bottom_minus_ground_m':float(source_bottom-z),
+                'source_rotation_change_max':0.,'support_gaps_m':gaps,
+                'surface_layer_selection':'Nearest exported surface under source XY to original source cuboid bottom',
+                'scope':'Pedestrian proxy translation only; original source XYZ/rotation retained separately. Footprint corners are diagnostics, not measured feet or locomotion.'}
         # Support locations approximate wheel footprints; exact source tire geometry is unavailable.
         offsets=np.array([sx*ext[0]*.65*forward+sy*ext[1]*.8*side for sx,sy in [(-1,-1),(-1,1),(1,-1),(1,1)]])
         source_bottom=position[2]-abs(R[2])@np.asarray(row['dimensions_lwh_m'])/2

@@ -57,7 +57,16 @@ Use a dedicated CARLA source installation. After building CARLA, run:
 python build_map.py prepare-native --config configs/build.local.json
 ```
 
-This installs the editor plugin and three patches in `native/`, then compiles the editor. Each construction run creates a separate asset project using the installed engine and CARLA assets.
+This installs the editor plugin and native patches, then compiles the editor. Each construction run creates a separate asset project using the installed engine and CARLA assets.
+
+Optionally, build the editor plugin as a separate package:
+
+```bash
+python run_tool.py run --config configs/build.local.json --tool prepare_editor_tools -- \
+  --package-only --output /path/to/editor-tools
+```
+
+Set `software.editor_tools_package` to `/path/to/editor-tools/package` to use the package for new runs. Use it with a CARLA installation prepared by `prepare-native`.
 
 Offscreen rendering requires Vulkan and the host's graphics environment. Set `DISPLAY`, `VK_ICD_FILENAMES`, or `MAP_VULKAN_LOADER` in `environment` as required. `MAP_VULKAN_LOADER` is a directory added to `LD_LIBRARY_PATH`.
 

@@ -77,7 +77,7 @@ def configure_ground(unreal, component, package, root, grass_texture='T_Grass01_
             def patch_sample(key):
                 task=unreal.AssetImportTask();task.filename=patch[key]
                 task.destination_path=package+'/Appearance/Context/Reviewed'+str(index)
-                task.destination_name=key;task.automated=True;task.save=True
+                task.destination_name=key;task.automated=True;task.replace_existing=True;task.save=True
                 tools.import_asset_tasks([task]);texture=lib.load_asset(task.imported_object_paths[0])
                 texture.set_editor_property('srgb',False)
                 texture.set_editor_property('virtual_texture_streaming',False)

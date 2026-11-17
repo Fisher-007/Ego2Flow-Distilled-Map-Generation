@@ -1,7 +1,29 @@
 """Render source-timestamped area views with calibrated cameras and actor snapshots."""
 import argparse
+from copy import deepcopy
 import json
 from pathlib import Path
+
+
+def select_snapshot_actors(snapshot, selection_views, log_id, camera, timestamp_ns):
+    """Apply reviewed exact-view exclusions while retaining the source snapshot."""
+    decisions = {actor['track_uuid']: actor for view in selection_views
+                 if (view['log_id'], view['camera'], view['timestamp_ns']) ==
+                 (log_id, camera, timestamp_ns)
+                 for actor in view['excluded_actors']}
+    source_ids = {actor['track_uuid'] for actor in snapshot['actors']}
+    missing = set(decisions) - source_ids
+    if missing:
+        raise ValueError('Excluded actors absent from the exact source snapshot: ' + ', '.join(sorted(missing)))
+    for decision in decisions.values():
+        if not decision['reason'] or not decision['evidence']:
+            raise ValueError('Source actor exclusion requires a reason and evidence')
+    selected = deepcopy(snapshot)
+    selected['actors'] = [actor for actor in selected['actors'] if actor['track_uuid'] not in decisions]
+    excluded = [dict(track_uuid=actor['track_uuid'], reason=decisions[actor['track_uuid']]['reason'],
+                     evidence=decisions[actor['track_uuid']]['evidence'], source_actor=deepcopy(actor))
+                for actor in snapshot['actors'] if actor['track_uuid'] in decisions]
+    return selected, excluded
 
 
 def main():
@@ -17,6 +39,7 @@ def main():
     p.add_argument('--replay-assets',type=Path,help='Explicit per-track rigid mesh overrides')
     p.add_argument('--period-assets',type=Path,help='Optional fixed source-epoch native meshes at explicit poses, keyed by exact log/camera/time; removed after capture')
     p.add_argument('--actor-interactions',type=Path,help='Optional exact-view native person roles and coarse occupancy poses, separate from original AV2 rows')
+    p.add_argument('--actor-selection',type=Path,help='Reviewed source actor exclusions at exact log/camera/time; source rows and reasons are retained')
     p.add_argument('--runtime-context',type=Path,help='Optional source-observed context in registered city coordinates, keyed by exact log/camera/time; kept separate from AV2 snapshots')
     p.add_argument('--surfaces',type=Path,help='Fit native vehicle shapes to the source ground layer, retaining original cuboids')
     p.add_argument('--prepare-only',action='store_true',help='Check real camera geometry and snapshots without connecting to CARLA')
@@ -33,6 +56,7 @@ def main():
     period_views=json.loads(a.period_assets.read_text())['views'] if a.period_assets else []
     context_views=json.loads(a.runtime_context.read_text())['views'] if a.runtime_context else []
     interaction_views=json.loads(a.actor_interactions.read_text())['views'] if a.actor_interactions else []
+    selection_views=json.loads(a.actor_selection.read_text())['views'] if a.actor_selection else []
     if not a.prepare_only:
         client=carla.Client('127.0.0.1',a.port);client.set_timeout(600.)
         world=client.get_world();native=world.get_map()
@@ -84,6 +108,15 @@ def main():
                     if period['log_id']==log_id and period['camera']==camera and period['timestamp_ns']==view['timestamp_ns']
                     for piece in period['pieces']]
                 log_dir=Path(view['file']).parents[3]
+                render_snapshot,excluded_source_actors=select_snapshot_actors(snapshot,selection_views,log_id,camera,view['timestamp_ns'])
+                selection_record=dict(manifest=str(a.actor_selection) if a.actor_selection else None,
+                    log_id=log_id,camera=camera,timestamp_ns=view['timestamp_ns'],
+                    source_actor_count=len(snapshot['actors']),selected_actor_count=len(render_snapshot['actors']),
+                    selected_track_uuids=[actor['track_uuid'] for actor in render_snapshot['actors']],
+                    excluded_source_actors=excluded_source_actors)
+                (output/'actor_selection.json').write_text(json.dumps(selection_record,indent=2)+'\n')
+                row.update(source_actors=len(snapshot['actors']),selected_source_actors=len(render_snapshot['actors']),
+                    excluded_source_actor_count=len(excluded_source_actors),actor_selection_manifest=selection_record['manifest'])
                 metadata,pose,remap,projections=prepare(scene,log_dir,output,view['timestamp_ns'],camera_name=camera)
                 if a.prepare_only:
                     (output/'snapshot.json').write_text(json.dumps(snapshot,indent=2)+'\n')
@@ -98,7 +131,7 @@ def main():
                 from scripts.scene.source_period_assets import spawn_fixed_period_meshes,readback_period_meshes
                 period_actors,period_records=spawn_fixed_period_meshes(world,period_pieces)
                 actors.extend(period_actors)
-                snapshot_actors,records,skipped=spawn_snapshot(world,snapshot,front_only=False,replay_assets=replay_assets,native_blueprints=native_blueprints)
+                snapshot_actors,records,skipped=spawn_snapshot(world,render_snapshot,front_only=False,replay_assets=replay_assets,native_blueprints=native_blueprints)
                 actors.extend(snapshot_actors)
                 context_actors,context_records,context_skipped=spawn_snapshot(world,dict(actors=context_rows),front_only=False,replay_assets=replay_assets,native_blueprints=native_blueprints) if context_rows else ([],[],[])
                 actors.extend(context_actors)
@@ -119,6 +152,7 @@ def main():
                     from scripts.scene.source_actor_interactions import apply_interactions
                     interaction_results=apply_interactions(world,actors,records+context_records,interaction_conditions)
                 detail=dict(actors=records,skipped=skipped,source_snapshot=snapshot,
+                    actor_selection_manifest=selection_record['manifest'],excluded_source_actors=excluded_source_actors,
                     source_period=dict(manifest=str(a.period_assets) if a.period_assets else None,
                         pieces=period_records,scope='Stationary source-epoch objects, mass zero at declared poses. Removed after capture; no permanent navigation permission change.'),
                     actor_interactions_manifest=str(a.actor_interactions) if a.actor_interactions else None,

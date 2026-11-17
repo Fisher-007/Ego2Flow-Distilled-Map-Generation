@@ -22,7 +22,13 @@ def resolve(scene,original,current,conditions):
             for ref in row['sources']:
                 if ref.get('observation_source'):logs.add(ref['observation_source'])
                 else:logs.update(x['source']for x in by[ref['lane_id']].get('source_observations',[]))
-            remove=any(k in source for k in selection['retire_source_logs']for source in logs)and not any(k in source for k in selection['keep_source_logs']for source in logs)
+            if 'retire_boundary_ids' in selection:
+                # Fused lanes retain several source observations. An explicit
+                # boundary decision selects the displayed geometry even when
+                # both epochs occur in that lane's provenance list.
+                remove=row['id'] in selection['retire_boundary_ids']
+            else:
+                remove=any(k in source for k in selection['retire_source_logs']for source in logs)and not any(k in source for k in selection['keep_source_logs']for source in logs)
             color=PATTERNS[row['mark_type']][0];footprint=source_strokes(row,width).intersection(region)
             (retired if remove else retained).setdefault(color,[]).append(footprint)
             rows.append(dict(boundary_id=row['id'],source_sides=row['sources'],source_maps=sorted(logs),retire_display=remove,selected_paint_area_m2=footprint.area))

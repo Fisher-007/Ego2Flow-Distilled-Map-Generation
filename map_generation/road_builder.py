@@ -304,10 +304,24 @@ def physical_junction_groups(scene, lanes, edges, geometries):
             side = evidence.get("open_side")
             observed_field = {"start": "predecessors", "end": "successors"}.get(side)
             observations = source.get("source_observations", [])
-            if (evidence.get("kind") != "observed_source_terminal" or observed_field is None
-                    or not observations or any(row["observed_links"][observed_field] for row in observations)
+            source_boundary = (evidence.get("kind") == "observed_source_terminal"
+                and observed_field is not None and bool(observations)
+                and not any(row["observed_links"][observed_field] for row in observations))
+            if evidence.get("kind") == "external_source_reference" and side == "end":
+                # A source map can name an unavailable successor. Keep the
+                # referenced port unresolved while compiling every known span.
+                # Verify against the raw map, not a filtered candidate subset.
+                raw_map = json.loads(Path(evidence["source_map"]).read_text())
+                raw_lanes = {row["id"]: row for row in raw_map["lane_segments"].values()}
+                references = raw_lanes[source["source_lane_id"]]["successors"]
+                source_boundary = (bool(references) and bool(observations)
+                    and all(target not in raw_lanes for target in references)
+                    and set(evidence["external_source_lane_ids"]) == set(references)
+                    and all(set(row["observed_links"]["successors"]) == set(references)
+                            for row in observations))
+            if (not source_boundary or observed_field is None
                     or (predecessors[key] if side == "start" else lane["successors"])):
-                raise ValueError("AV2 open boundary lacks an observed source terminal: " + key)
+                raise ValueError("AV2 open boundary lacks a verified open source port: " + key)
         if predecessors[key] and lane["successors"]:
             raise ValueError("Reviewed open boundary now has both graph neighbours: " + key)
     for key, lane in lanes.items():
