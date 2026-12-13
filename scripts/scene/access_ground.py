@@ -8,7 +8,6 @@ def fit(access, points):
     polygon=shapely.Polygon(access['polygon_local_xy_m'])
     center=np.mean(access['mouth_local_xy_m'],axis=0)
     rows=points[shapely.contains(polygon,shapely.points(points[:,:2]))]
-    # Estimate ground from the lower repeated heights in each horizontal cell.
     cells=np.floor(rows[:,:2]/.75).astype(int);keys,ids=np.unique(cells,axis=0,return_inverse=True)
     anchors=[]
     for i in range(len(keys)):
@@ -46,8 +45,6 @@ def apply(scene, roads, access):
     for mesh in roads['meshes']:
         lane=mesh.get('source_lane_id') or ''
         if re.match(r'sumo:-?'+re.escape(source_id)+r'(?:#|_)',lane):
-            # Coarse road triangles can span the entire driveway without a
-            # vertex inside it. Split at evidence bounds before fitting height.
             old=np.asarray(mesh['vertices'])[mesh['faces']]
             footprints=shapely.polygons(old[:,:,:2]);outer=polygon.buffer(3.)
             pieces=[];parents=[]
@@ -65,4 +62,4 @@ def apply(scene, roads, access):
             mesh['vertices']=update(mesh['vertices'],mesh['id'])
     scene['terrain']['vertices']=update(scene['terrain']['vertices'],'adjacent terrain')
     return {'access':access['id'],'ground_fit':model,'changes':changes,
-            'scope':'Correct locally inferred OSM elevation and terrain. AV2 road faces and topology unchanged; native global access routing remains unvalidated.'}
+            'scope':'Local OSM and terrain elevation adjustments with fixed AV2 geometry. Verify access routes in CARLA.'}

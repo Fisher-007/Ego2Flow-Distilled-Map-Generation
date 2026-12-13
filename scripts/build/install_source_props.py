@@ -81,9 +81,8 @@ def configure(map_path, conditions_file, output):
         raise RuntimeError('Cannot save source prop map')
     Path(output).write_text(json.dumps(dict(map=map_path,conditions=conditions_file,objects=records,
         passed=True,independent_reopen='pending',native_view='pending',
-        scope='Explicit source-epoch props using unchanged existing native meshes and materials. '
-              'Dimensions and ground binding are configured observations/approximations; '
-              'native semantic class follows the existing asset folder. Road permissions are unchanged.'),
+        scope='Source-period props use existing meshes and materials. Placement and size follow the configured estimates. '
+              'Asset folders determine semantic classes.'),
         indent=2)+'\n')
 
 

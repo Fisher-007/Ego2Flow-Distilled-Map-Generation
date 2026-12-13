@@ -1,9 +1,22 @@
 {
-  "model_id": "OneVL-your-installed-release",
+  "model_id": "xiaomi-research/OneVL_Impromptu",
   "source_root": "/path/to/installed-onevl",
-  "checkpoint": "/path/to/onevl-checkpoint",
-  "prompt_source": "/path/to/release-matched-prompt",
+  "checkpoint": "/path/to/OneVL_Impromptu",
+  "prompt_source": "/path/to/q7_argoverse.py",
+  "motion_prompt": "The data is presented in the format [x, y]:\n{states}\n",
+  "state_format": "(t-{age_s:.1f}s) [{x:.2f}, {y:.2f}], Acceleration: X {ax:.2f}, Y {ay:.2f} m/s^2, Velocity: X {vx:.2f}, Y {vy:.2f} m/s",
+  "horizon_prompt": "\nPredict exactly 10 future [x, y] waypoints in metres in the current ego coordinate frame, at t+0.5, t+1.0, t+1.5, t+2.0, t+2.5, t+3.0, t+3.5, t+4.0, t+4.5, and t+5.0 seconds. The future sampling interval is 0.5 seconds. Do not include the current t=0 position.\n",
   "future_times_s": [0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0],
-  "inference": {"seed": 0, "do_sample": false},
-  "coordinate_frame": "anchor_ego_forward_left_m"
+  "coordinate_frame": "anchor_ego_forward_left_m",
+  "inference": {
+    "seed": 0,
+    "decoding": "greedy",
+    "do_sample": false,
+    "attention": "sdpa",
+    "dtype": "bfloat16",
+    "max_pixels": 3211264,
+    "max_new_tokens": 1024,
+    "latent_prefix": "<|start-latent-vis|><|latent-vis|><|latent-vis|><|latent-vis|><|latent-vis|><|end-latent-vis|><|start-latent|><|latent|><|latent|><|end-latent|><answer>",
+    "future_waypoint_prefill": 0
+  }
 }

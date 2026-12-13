@@ -1,9 +1,4 @@
-"""Realize reviewed source relations and duplicate path observations.
-
-Geometry is selected by explicit Agent conditions. Direct successor aliases keep
-their existing complete path. A duplicate whole lane may map to an existing
-multi-piece path with distinct, explicitly identified intermediate branch ports.
-"""
+"""Resolve road connections and duplicate path observations."""
 import argparse,json
 from copy import deepcopy
 from pathlib import Path
@@ -85,7 +80,8 @@ def resolve(scene,conditions):
         neighbor_path_references=[dict(lane=k,field=f,**v)for(k,f),v in neighbor_changes.items()],
         lane_count_before=len(before),lane_count_after=len(lanes),geometry_changes=0,added_physical_connections=0,
         source_successors={k:before[k]['successors']for k in sorted({a for a,b in selected}|{n['source']for r in aliases for n in r['incoming_relations']})},
-        scope='Every reviewed original relation has a permitted path through existing source intervals. All source observations are retained; only explicitly reviewed physical duplicates become path aliases. Canonical geometry, modes and distinct turn destinations remain unchanged. Physical realization requires generation and native review.')
+        scope='Reviewed duplicate paths share references while retaining observed geometry, travel modes, and turn '
+              'destinations. Verify each connection after native generation.')
     previous=out['fusion_map'].get('source_successor_realization')
     if previous is not None:
         out['fusion_map'].setdefault('source_successor_realization_history',[]).append(deepcopy(previous))

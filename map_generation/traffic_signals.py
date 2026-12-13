@@ -1,9 +1,4 @@
-"""Bind SUMO phase plans to CARLA OpenDRIVE junctions.
-
-External approach validities define stop triggers. Generated phase plans
-and source-observed signal states are represented separately.
-"""
-
+"""Bind SUMO phase plans to CARLA OpenDRIVE junctions."""
 from collections import defaultdict
 from copy import deepcopy
 import json
@@ -24,11 +19,6 @@ def _tangent(points):
 
 
 def _phase_states(program, indices):
-    """One physical approach cannot display different states for its turns.
-
-    Keep only common green intervals; this conservatively suppresses a permissive
-    turn while another retained movement from that approach has a red signal.
-    """
     result = []
     for phase in program["phases"]:
         values = [phase["state"][i] for i in indices]
@@ -43,13 +33,11 @@ def _phase_states(program, indices):
 
 
 def _source_junction(connection):
-    # SUMO internal lane names are :<junction>_<connection>_<lane>.
     value = connection["next_lane"]
     return value[1:].rsplit("_", 2)[0] if value.startswith(":") else None
 
 
 def _approach_interval(metadata,lane_id,movements=None,roads=None):
-    """Resolve external signal intervals through source stations and XML predecessors."""
     spans=[s for s in metadata['lane_to_road_intervals'][lane_id] if s['junction_id']is None]
     if spans:
         return dict(max(spans,key=lambda s:s['source_s_end_m']),external_source_lane_id=lane_id,
@@ -93,7 +81,6 @@ def _eligible_controls(junction, connections, programs):
 
 
 def _validate_approach_reviews(reviews, connections):
-    """Keep reviewed control relations tied to an actual directed source path."""
     edges = {(c['from_lane'], c['next_lane']) for c in connections}
     for lane_id, review in reviews.items():
         path = review['source_path']
@@ -144,7 +131,6 @@ def _match_approach(lane, movements, junction, coarse, connections, programs, fu
             endpoint_distance = float(np.linalg.norm(endpoint - source_endpoint))
             line_distance = source_line.distance(Point(endpoint))
             beyond = float((endpoint-source_endpoint) @ source_direction)
-            # Match the bounded approach continuation and retain the source stop point.
             if 0 < beyond <= 25:
                 line_distance = min(line_distance, float(abs(np.cross(source_direction, endpoint-source_endpoint))))
             if angle <= 35 and endpoint_distance <= 25 and line_distance <= 12:
@@ -181,7 +167,6 @@ def _match_approach(lane, movements, junction, coarse, connections, programs, fu
 
 
 def add_signals(scene, metadata, xodr_path, output_dir, replace_existing=False, approach_reviews=None):
-    """Write roads.xodr and signal_bindings.json; leave source road geometry intact."""
     import carla
 
     output = Path(output_dir)
@@ -225,9 +210,7 @@ def add_signals(scene, metadata, xodr_path, output_dir, replace_existing=False, 
             else:
                 by_source_junction[_source_junction(connection)].append(connection)
     boundary_paths = {b["seam_id"]: b["coarse_connection_path"] for b in scene["fusion_map"]["boundary_matches"]}
-    # Include source-access paths and boundary matches in control association.
     access_connections = scene['fusion_map'].get('source_access_review', {}).get('connections', [])
-    # Use compiled movement paths for ordered control matching.
     boundary_paths.update({b['seam_id']: [step[0] for step in b['source_path']]
         for b in access_connections if 'seam_id' in b and 'source_path' in b})
     carla_map = carla.Map(scene["map_id"], Path(xodr_path).read_text())
@@ -259,7 +242,6 @@ def add_signals(scene, metadata, xodr_path, output_dir, replace_existing=False, 
             station = end-min(.5,length/4) if native_lane<0 else start+min(.5,length/4)
             stop_source = "external approach road end"
             if is_boundary_seam(lane):
-                # Place the control near the source incoming stop line.
                 target = np.asarray(coarse[match["source_lane_id"]]["centerline"][-1])[:2]
                 samples = np.linspace(start+epsilon, end-epsilon, max(2, math.ceil(length / 0.5)))
                 positions = [carla_map.get_waypoint_xodr(road_id, native_lane, float(s)).transform.location for s in samples]
@@ -282,7 +264,6 @@ def add_signals(scene, metadata, xodr_path, output_dir, replace_existing=False, 
                         "heading_rad": math.radians(-rotation.yaw),
                         "movement_road_ids": [int(i) for i in junction["movement_road_ids"]
                         if road_info[str(i)]["from_lane_id"] == lane_id], **match}
-            # One head per source approach edge; parallel fine lanes become references.
             source_edge = match["source_lane_id"].rsplit("_", 1)[0]
             groups[(jid, match["source_signal_id"], source_edge, tuple(match["phase_states"]))].append(approach)
     controller_groups = {}
@@ -312,7 +293,6 @@ def add_signals(scene, metadata, xodr_path, output_dir, replace_existing=False, 
                 side=-1 if approach['xodr_lane_id']<0 else 1
                 attributes.update(name=f"MAP_{tls}_{signal_id}", t=str(approach['reference_t_m']+side*(approach["width_m"] / 2 + 0.7)),
                                   dynamic="yes", zOffset="0", country="OpenDRIVE", type="1000001", subtype="-1",
-                                  # TrafficLightManager applies the RHT blueprint's 90-degree rotation.
                                   value="-1", height="1.2", width="0.5", hOffset="0", pitch="0", roll="0")
                 element = ET.SubElement(signals, "signal", attributes)
                 retained_display = previous_display.get((approach['road_id'],
@@ -371,7 +351,6 @@ def add_signals(scene, metadata, xodr_path, output_dir, replace_existing=False, 
 
 
 def check_runtime_signal_bindings(world, manifest):
-    """Read loaded signal validities and actor control groups without advancing the world."""
     import carla
 
     actors = {a.get_opendrive_id(): a for a in world.get_actors().filter("traffic.traffic_light*")}
@@ -423,12 +402,6 @@ def check_runtime_signal_bindings(world, manifest):
 
 
 class SignalProgramRunner:
-    """Apply a phase plan before each synchronous world tick.
-
-    Call update(elapsed_simulation_seconds) after loading the map. close()
-    restores saved light states and frozen flags; the caller controls world ticks.
-    """
-
     def __init__(self, world, manifest):
         import carla
 

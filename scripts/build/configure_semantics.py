@@ -1,8 +1,4 @@
-"""Place meshes in CARLA semantic folders and rebind map components.
-
-CARLA Tagger uses the fourth asset-path segment for persistent classification.
-"""
-
+"""Place meshes in CARLA semantic folders and rebind map components."""
 import argparse
 import copy
 import json
@@ -21,7 +17,6 @@ LABELS = {"Road": 1, "Terrain": 10, "Building": 3, "RoadLine": 24}
 
 
 def classify_mesh_name(name):
-    """Names emitted by build_assets.py and the separate markings.fbx export."""
     if re.fullmatch(r"map_assets_road(?:_\d+)?", name):
         return "Road"
     if re.fullmatch(r"map_assets_(?:terrain|road_edge)(?:_\d+)?", name):
@@ -113,7 +108,6 @@ def configure_in_editor(output, map_asset=MAP):
         mesh = components[key].get_editor_property("static_mesh")
         category = classify_mesh_name(mesh.get_name())
         basis = "exported_mesh_name"
-        # Identify imported buildings through their material when FBX strips OSM namespace prefixes.
         if category is None and value["materials"] == [source_root + "/building.building"]:
             category, basis = "Building", "dedicated_generated_building_material"
         if category is None:
@@ -123,7 +117,7 @@ def configure_in_editor(output, map_asset=MAP):
     report = {"map": map_asset, "passed": False, "saved": False, "before": before,
               "unknown_project_meshes": unknown, "copies": [], "targets": [],
               "label_ids": LABELS, "runtime_labels_verified": False,
-              "scope": "Copy and rebind only the selected map's generated meshes. No source asset rename/deletion, other-map rebinding, engine change, or stencil assignment.",
+              "scope": "Mesh copies and component bindings for the selected map. Stencil assignment is separate.",
               "marking_settings": "Only RoadLine components use NoCollision, CastShadow=False and bAffectDistanceFieldLighting=False. Existing Road/Terrain/Building settings are preserved.",
               "road_edge_classification": "Terrain: road-to-DEM closure walls",
               "validation_limit": "API-readable asset counts, bounds, materials and collision settings are compared. CARLA startup tagging and semantic sensor/raycast labels require runtime verification."}
@@ -136,7 +130,6 @@ def configure_in_editor(output, map_asset=MAP):
         raise RuntimeError("Unclassified or absent project meshes; inspect " + str(output))
     copied, sources = {}, {}
     expected = copy.deepcopy(before)
-    # Check serialized collision settings on the duplicated mesh.
     for key, item in targets.items():
         source, category, mesh = item["source"], item["category"], item["mesh"]
         destination_folder = static_root + category + "/" + map_name + "/"
@@ -146,7 +139,6 @@ def configure_in_editor(output, map_asset=MAP):
                 duplicate, operation = mesh, "already_classified"
             else:
                 destination = destination_folder + mesh.get_name()
-                # Allocate a new asset name for unbound copies; reuse bound copies.
                 destination, _ = unreal.AssetToolsHelpers.get_asset_tools().create_unique_asset_name(destination, "")
                 duplicate = assets.duplicate_loaded_asset(mesh, destination)
                 operation = "duplicated"
@@ -157,7 +149,6 @@ def configure_in_editor(output, map_asset=MAP):
                    "source_values": sources[source], "destination_values": actual,
                    "api_values_match": actual == sources[source], "saved": False}
             report["copies"].append(row)
-            # Write asset snapshots in batches.
             if len(report["copies"]) % 256 == 0:
                 write_report()
                 print('Semantic assets copied:', len(report['copies']), flush=True)

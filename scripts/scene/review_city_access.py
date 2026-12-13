@@ -10,7 +10,6 @@ from shapely.strtree import STRtree
 
 
 def inspect(scene, distance=6., overlap_fraction=.6):
-    # Use source permissions to distinguish vehicle-access conflicts from adjacent paths.
     roads = [r for r in scene["roads"] if r["tags"].get("highway") == "pedestrian"
              or r["tags"].get("motor_vehicle") == "no" or r["tags"].get("motorcar") == "no"]
     shapes = [LineString(np.asarray(r["reference_line"], dtype=object)[:, :2].astype(float)) for r in roads]

@@ -1,15 +1,36 @@
-"""CARLA GlobalRoutePlanner with native lane identities at graph endpoints.
-
-Extends agents/navigation/global_route_planner.py (MIT, CVC). The upstream
-search, lane-change links, and turn classifier operate on road/section/lane
-keys and edges sampled to their native endpoints.
-"""
+"""Match CARLA route endpoints to native lanes."""
 from agents.navigation.global_route_planner import GlobalRoutePlanner
 from agents.navigation.local_planner import RoadOption
 
 
 def lane_key(waypoint):
     return waypoint.road_id, waypoint.section_id, waypoint.lane_id
+
+
+def native_segment_samples(entry, exit, resolution):
+    if lane_key(entry) == lane_key(exit) and entry.s != exit.s:
+        samples = []
+        waypoint = entry
+        low, high = sorted((entry.s, exit.s))
+        for _ in range(int((high - low) / resolution)):
+            following = waypoint.next(resolution)
+            if len(following) != 1 or lane_key(following[0]) != lane_key(entry):
+                break
+            waypoint = following[0]
+            if not low < waypoint.s < high:
+                break
+            samples.append(waypoint)
+        return samples
+    if entry.road_id != exit.road_id or entry.section_id == exit.section_id:
+        return entry.next_until_lane_end(resolution)
+    samples = []
+    waypoint = entry
+    while True:
+        following = waypoint.next(resolution)
+        if len(following) != 1 or lane_key(following[0]) != lane_key(entry):
+            return samples
+        waypoint = following[0]
+        samples.append(waypoint)
 
 
 class NativeRoutePlanner(GlobalRoutePlanner):
@@ -26,8 +47,7 @@ class NativeRoutePlanner(GlobalRoutePlanner):
                 segment[side + 'xyz'] = key
                 p = wp.transform.location
                 self.native_key_positions[key] = (p.x, p.y, p.z)
-            # Use native topology endpoints to delimit each sampled road edge.
-            samples = entry.next_until_lane_end(self._sampling_resolution)
+            samples = native_segment_samples(entry, exit, self._sampling_resolution)
             path = [wp for wp in samples if lane_key(wp) == lane_key(entry)]
             if lane_key(entry) == lane_key(exit):
                 low, high = sorted((entry.s, exit.s))
@@ -40,12 +60,6 @@ class NativeRoutePlanner(GlobalRoutePlanner):
                 self._native_waypoints[key] = waypoint
 
     def waypoint_at(self, road_id, lane_id, station):
-        """Resolve a saved native station without moving a lane-end sample.
-
-        CARLA GetWaypointXODR takes float s; rounding a double lane-end
-        station upward can return None. Reuse the identical native object
-        already sampled by this planner, with exact road/lane/station keys.
-        """
         waypoint = self._wmap.get_waypoint_xodr(road_id, lane_id, station)
         if waypoint is None:
             waypoint = self._native_waypoints.get((road_id, lane_id, station))
@@ -61,11 +75,6 @@ class NativeRoutePlanner(GlobalRoutePlanner):
         return self._road_id_to_edge[wp.road_id][wp.section_id][wp.lane_id]
 
     def trace_waypoints(self, origin, destination):
-        """Upstream trace with explicit native endpoints kept through search.
-
-        CARLA's nearest-XY query can select another overlapping source branch.
-        The caller supplies a source-backed native road/lane/station instead.
-        """
         route = self._path_search(origin, destination)
         current_waypoint = origin
         destination_location = destination.transform.location

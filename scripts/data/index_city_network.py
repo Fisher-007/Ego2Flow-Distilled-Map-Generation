@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""Locate a city's AV2 training maps before choosing distinct connected Areas.
-
-Reuse public S3 listings and the existing map-overlap cache. Download vector
-maps and ego poses only; image and lidar acquisition follows Area selection.
-"""
-
+"""Locate a city's AV2 training maps before choosing distinct connected Areas."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
@@ -97,7 +92,7 @@ def main():
         "city": args.city, "split": args.split, "listed_logs": len(identities),
         "indexed_logs": len(sources), "failures": failures,
         "candidates": sorted(candidates, key=lambda entry: entry["log_id"]),
-        "scope": "Source inventory; overlapping recordings are not distinct Areas."
+        "scope": "Source inventory grouped by coverage. Repeated observations can cover the same area."
     })
     write_json(args.output / "all_cities.json", sorted(sources, key=lambda entry: entry["log_id"]))
     if failures:

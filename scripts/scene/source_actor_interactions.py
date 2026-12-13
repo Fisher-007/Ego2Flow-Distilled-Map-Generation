@@ -1,7 +1,4 @@
-"""Place native walker poses and approximate body interactions from source conditions.
-
-Uses WalkerBoneControlIn, get_bones, and show_pose with configured local anchors.
-"""
+"""Place native walker poses and approximate body interactions from source conditions."""
 import numpy as np
 
 
@@ -25,7 +22,6 @@ def _align(a, b):
 
 
 def _limb(bones, names, target, pole):
-    """Two-bone analytic pose with retained bone lengths and local offsets."""
     upper,lower,end=[bones[n]for n in names]
     c0,c1,c2=[np.asarray(x.component.get_matrix())for x in [upper,lower,end]]
     l0,l1,l2=[np.asarray(x.relative.get_matrix())for x in [upper,lower,end]]
@@ -42,7 +38,6 @@ def _limb(bones, names, target, pole):
     r0=q0@c0[:3,:3];r1=q1@q0@c1[:3,:3]
     parent=c0[:3,:3]@l0[:3,:3].T
     l0[:3,:3]=parent.T@r0;l1[:3,:3]=r0.T@r1
-    # Preserve the reference foot/hand orientation; no finger articulation.
     l2[:3,:3]=r1.T@c2[:3,:3]
     return list(zip(names,[l0,l1,l2])),dict(bones=names,requested_component_xyz_m=list(target),reachable_component_xyz_m=endpoint.tolist(),reach_clamped_m=float(abs(requested-distance)))
 
@@ -53,7 +48,6 @@ def _box_matrix(actor):
 
 
 def apply_interactions(world, actors, records, conditions):
-    """Apply named native walker roles after ordinary source-ground fitting."""
     import carla
     from scripts.scene.render_dynamic_av2_view import transform
     by_actor={a.id:a for a in actors};by_record={r['track_uuid']:r for r in records}
@@ -89,7 +83,7 @@ def apply_interactions(world, actors, records, conditions):
             item['actual_component_xyz_m']=endpoint.tolist();item['reachable_target_error_m']=float(np.linalg.norm(endpoint-item['reachable_component_xyz_m']))
         final=np.asarray(actor.get_transform().get_matrix());box=_box_matrix(actor)
         record['render_box_pose']=dict(center_xyz_m=box[:3,3].tolist(),rotation_matrix=box[:3,:3].tolist())
-        result=dict(track_uuid=condition['track_uuid'],role=condition['interaction_role'],blueprint=actor.type_id,condition=condition,initial_actor_matrix=initial.tolist(),actual_actor_matrix=final.tolist(),display_translation_m=(final[:3,3]-initial[:3,3]).tolist(),limbs=limbs,bones={name:dict(component=b.component.get_matrix(),world=b.world.get_matrix())for name,b in actual.items()if name in ['crl_hips__C','crl_Head__C','crl_hand__L','crl_hand__R','crl_foot__L','crl_foot__R']},scope='Coarse source-supported role and occupancy pose, original AV2 state retained; not continuous control or fine contact validation.')
+        result=dict(track_uuid=condition['track_uuid'],role=condition['interaction_role'],blueprint=actor.type_id,condition=condition,initial_actor_matrix=initial.tolist(),actual_actor_matrix=final.tolist(),display_translation_m=(final[:3,3]-initial[:3,3]).tolist(),limbs=limbs,bones={name:dict(component=b.component.get_matrix(),world=b.world.get_matrix())for name,b in actual.items()if name in ['crl_hips__C','crl_Head__C','crl_hand__L','crl_hand__R','crl_foot__L','crl_foot__R']},scope='Estimated interaction pose and occupancy with the original AV2 state recorded separately.')
         record['source_interaction']=result;results.append(result)
     return results
 
@@ -104,7 +98,6 @@ def readback_interactions(actors, records):
 
 
 def spawn_controllable_walkers(world, snapshot, surface, native_blueprints):
-    """Spawn selected pedestrian tracks for caller-managed control and cleanup."""
     from copy import deepcopy
     import carla
     from scripts.scene.render_dynamic_av2_view import spawn_snapshot
@@ -119,7 +112,7 @@ def spawn_controllable_walkers(world, snapshot, surface, native_blueprints):
             actor.set_transform(pose);actor.hide_pose();actor.set_enable_gravity(True);actor.set_simulate_physics(True)
             actor.apply_control(carla.WalkerControl(speed=0.))
             record.update(render_box_pose=box,asset_support_fit=fit,mode='native_walker_controller',source_motion_retained=True,
-                scope='Native pedestrian initialized on retained source support; controlled motion is separate from original AV2 state, coupled interactions and whole-city traffic.')
+                scope='Pedestrian initialized on the source surface for an individual controlled walk.')
         return actors,records,skipped
     except Exception:
         for actor in reversed(actors):actor.destroy()

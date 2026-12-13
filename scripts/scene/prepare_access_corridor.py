@@ -1,4 +1,4 @@
-"""Extract a source-supported transition and approach as a local generation input."""
+"""Extract a road transition and its approach for local generation."""
 import argparse
 from copy import deepcopy
 import json
@@ -20,7 +20,6 @@ def source_region(lanes,pred,request,margin,reason):
         adjacent=lane['successors'] if incoming else pred[key]
         if len(adjacent)!=1:break
         length=LineString(np.asarray(lane['centerline'])[:,:2]).length
-        # Leave a real outer boundary segment when the approach is long enough.
         if length>remaining+1.:
             start,end=(length-remaining,length) if incoming else (0.,remaining)
             chain.append(dict(lane_id=key,start_m=start,end_m=end,length_m=length));remaining=0.;break

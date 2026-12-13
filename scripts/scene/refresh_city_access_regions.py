@@ -1,8 +1,4 @@
-"""Refresh coupled generation regions after explicit source corrections.
-
-Retain surviving reviewed seeds, add explicitly declared new interfaces, regroup
-actual current topology, and preserve prior region IDs where evidence overlaps.
-"""
+"""Update generation regions after changes to source roads."""
 import argparse,json
 from copy import deepcopy
 from pathlib import Path
@@ -36,7 +32,6 @@ def refresh(scene,previous,conditions):
         matches=[r for r in groups if set(before['seed_seams'])<=set(r['seed_seams'])]
         if len(matches)!=1:raise ValueError('Scope decision does not identify one current region')
         region=matches[0]
-        # Match disjoint source-lane intervals by their reviewed bounds.
         for old_value,value in zip(before['intervals'],after['intervals'],strict=True):
             if value==old_value:continue
             candidates=[v for v in region['intervals']if v==old_value]

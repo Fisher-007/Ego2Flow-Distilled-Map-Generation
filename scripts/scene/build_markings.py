@@ -1,9 +1,4 @@
-"""Export AV2 paint as a separate FBX on the supplied physical roads.
-
-Run in the map environment. Import RoadLine components with NoCollision
-and CastShadow=false.
-"""
-
+"""Export AV2 paint as a separate FBX on the supplied physical roads."""
 import argparse
 import importlib.util
 import json
@@ -76,7 +71,6 @@ def export_blender(output, dsc_root):
               "material_source": str(dsc_root / "addon/helpers.py") + ":assign_materials, or explicit source-reviewed material_rgba",
               "required_ue_settings": {"asset_folder": "/Game/<project>/Static/RoadLine",
                                        "collision": "NoCollision", "cast_shadow": False},
-              # Allow 1 mm for Blender float32 world-coordinate export.
               "coordinate_tolerance_m": 0.001,
               "passed": max_error <= 0.001}
     (output / "fbx_report.json").write_text(json.dumps(report, indent=2) + "\n")

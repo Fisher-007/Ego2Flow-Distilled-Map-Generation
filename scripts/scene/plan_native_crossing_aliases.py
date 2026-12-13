@@ -30,8 +30,6 @@ def plan(scan, inspection, state, map_uri, axis_selection=None, paint_import=Non
             continue
         key = active[mesh]['component'].split(':PersistentLevel.', 1)[-1]
         if key not in inspection['components']:
-            # A paint-only replacement can reuse the inspected support layer;
-            # a fresh inspection instead supplies the replacement's bounds.
             key = row['native']['component'].split(':PersistentLevel.', 1)[-1]
         heights[row['source_id']] = float(np.mean(inspection['components'][key]['bounds_enu_m'], axis=0)[2])
         records[row['source_id']] = dict(row, current=active[mesh])
@@ -86,8 +84,6 @@ def plan(scan, inspection, state, map_uri, axis_selection=None, paint_import=Non
         for key in removed:
             retire.append(dict(records[key]['current'], source_id=key, source_logs=records[key]['source_logs'],
                                kept_source_id=keep, reason='Source extents overlap on the same saved native road layer; retain the larger source extent.'))
-        # A corrected alias can supply the shared physical road direction to
-        # the more complete retained observation without shrinking its extent.
         donors = [axes[k] for k in [keep, *removed] if k in axes]
         if keep not in axes and donors:
             donor = max(donors, key=lambda r: polys[r['source_id']].area)

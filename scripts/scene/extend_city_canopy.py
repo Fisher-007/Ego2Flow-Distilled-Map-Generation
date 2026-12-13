@@ -1,4 +1,4 @@
-"""Extend accepted source crowns into explicitly inferred outer roadside context."""
+"""Estimate tree cover along outer roads from observed canopies."""
 import argparse
 from copy import deepcopy
 import json
@@ -54,7 +54,6 @@ def main():
     jd=nearest_distance(junctions,pts)
     radius=np.array([r['crown_radius_m'] for r in accepted])[parent]
     boundary=np.minimum(xy-lo,hi-xy).min(1)
-    # Use a boundary-faded roadside probability for inferred scenery.
     probability=cfg['maximum_occupancy']*np.clip((fd-cfg['source_buffer_m'])/cfg['transition_m'],0,1)*np.clip(boundary/cfg['boundary_fade_m'],0,1)
     keep=(rd>radius+cfg['road_crown_clearance_m'])&(rd<cfg['roadside_depth_m'])&(bd>radius+cfg['building_crown_clearance_m'])&(jd>cfg['junction_clearance_m'])&(source_distance>radius+cfg['source_crown_spacing_m'])&(rng.random(len(xy))<probability)
     keep[parking_tree.query(pts,predicate='intersects')[0]]=False

@@ -1,8 +1,9 @@
-"""Traffic-information graph linking source facts, candidates, and agent decisions."""
+"""Link traffic observations, candidate geometry, and construction decisions."""
 from copy import deepcopy
 import math
 
 import networkx as nx
+from .walking_impact import walking_disposition
 
 
 def add_node(data, node):
@@ -28,13 +29,21 @@ def unit(a, b):
     return (dx/length, dy/length) if length else (0., 0.)
 
 
-def enrich(data, scene, scene_path):
-    """Add actual lane topology and directed OSM evidence, without assigning rules."""
-    from .source_space_geometry import declared_shared_lane
+def road_surface_tags(tags):
+    return {key: value for key, value in tags.items() if key == 'surface' or key.startswith('surface:')}
+
+
+def enrich(data, scene, scene_path, *, osm_islands=()):
+    from .source_space_geometry import declared_shared_lane, two_way_left_turn_lane
+    from .path_layers import path_tunnel_crossings
+    from .traffic_islands import inferred_movement_relations, surveyed_lane_relations
     data = deepcopy(data)
     data['source_scene'] = str(scene_path)
     data['coordinates'] = scene['coordinates']
-    # Bulk city enrichment retains the existing graph schema and decisions.
+    data['edges'] = [edge for edge in data['edges'] if edge.get('measurement') not in
+                     ('mapped_island_inferred_movement_xy', 'source_path_tunnel_crossing_xy', 'mapped_walk_shared_nodes',
+                      'bridge_support')]
+    data['nodes'] = [node for node in data['nodes'] if node.get('kind') != 'source_bridge_deck']
     node_index = {node['id']: node for node in data['nodes']}
     edge_index = {(edge['source'], edge['relation'], edge['target']): edge for edge in data['edges']}
 
@@ -55,7 +64,6 @@ def enrich(data, scene, scene_path):
     lanes = {l['id']: l for l in scene.get('fusion_map', {}).get('lanes', scene['lanes'])}
     fine = {l['id']: l for l in scene['lanes']}
     for key, lane in lanes.items():
-        # Source geometry stays in SceneIR; the graph stores an exact reference.
         inferred_osm = lane.get('source') == 'osm_sumo'
         put_node(dict(id=key, kind='source_lane', source=lane.get('source'),
                            scene_ref=key, measured=key in fine,
@@ -68,11 +76,66 @@ def enrich(data, scene, scene_path):
         for target in lane.get('successors', []):
             if target in lanes:
                 put_edge(key, 'successor', target, status='source', evidence=[str(scene_path)])
+    if 'fusion_map' in scene:
+        from .bridge_decks import deck_conditions
+        decks = deck_conditions(scene)
+        for plan in decks['profiles'] + decks['review']:
+            bridge = 'bridge_deck:' + plan['osm_way']
+            put_node(dict(id=bridge, kind='source_bridge_deck', content=plan, source=str(scene_path)))
+            for field, relation in (('lane_ids', 'separates_deck_from_ground'),
+                                    ('approach_lane_ids', 'shares_height_profile'),
+                                    ('crossing_lane_ids', 'crosses_below_or_above')):
+                for lane_id in plan.get(field, []):
+                    if lane_id in lanes:
+                        put_edge(bridge, relation, lane_id, measurement='bridge_support')
     for road in scene['roads']:
-        put_node(dict(id=road['id'], kind='source_road', source='OSM',
-                           name=road['tags'].get('name'), scene_ref=road['id'],
-                           declared_shared_physical_lane=declared_shared_lane(road['tags'])))
+        tags = road['tags']
+        node = dict(id=road['id'], kind='source_road', source='OSM', name=tags.get('name'),
+                    scene_ref=road['id'], declared_shared_physical_lane=declared_shared_lane(tags))
+        if tags.get('footway') in ('sidewalk', 'crossing') and tags.get('highway') in ('footway', 'path', 'cycleway'):
+            node['mapped_walk'] = {'kind': tags['footway'], 'tags': dict(tags)}
+        else:
+            node_index.get(road['id'], {}).pop('mapped_walk', None)
+        pavement = road_surface_tags(tags)
+        if pavement:
+            node['pavement_tags'] = pavement
+        else:
+            node_index.get(road['id'], {}).pop('pavement_tags', None)
+        shared_turn = two_way_left_turn_lane(tags)
+        if shared_turn:
+            node['two_way_left_turn_lane'] = shared_turn
+        else:
+            node_index.get(road['id'], {}).pop('two_way_left_turn_lane', None)
+        put_node(node)
+    for upper, lower, locations in path_tunnel_crossings(scene['roads']):
+        put_edge(upper['id'], 'crosses_above_tunnel', lower['id'], status='candidate',
+                 measurement='source_path_tunnel_crossing_xy', locations=locations,
+                 upper_tags=upper['tags'], lower_tags=lower['tags'], evidence=[str(scene_path)],
+                 question='Locate each physical floor at its source station and check lower-user headroom.')
     source_roads={r['id'] for r in scene['roads']}
+    islands = {a['id']: a for a in scene.get('assets', []) if a.get('kind') == 'traffic_island'}
+    islands.update((a['id'], a) for a in osm_islands)
+    for item in islands.values():
+        put_node({**item, 'kind': 'mapped_traffic_island'})
+        node_index[item['id']].setdefault('height_status', 'unknown')
+        evidence_id='evidence:osm:way:'+item['osm_way_id']
+        put_node(dict(id=evidence_id, kind='source_geometry', source='osm',
+                      osm_way_id=item['osm_way_id'], source_file=item['source_file']))
+        put_edge(item['id'], 'supported_by', evidence_id)
+    for island, lane, measurement in surveyed_lane_relations(list(islands.values()), fine.values()):
+        if lane in lanes:
+            relation = 'overlaps_surveyed_lane_xy' if measurement['distance_m'] == 0 else 'beside_surveyed_lane_xy'
+            put_edge(island, relation, lane, status='candidate', **measurement,
+                     evidence=[islands[island]['source_file'], str(scene_path)],
+                     question='Locate the physical curb and pavement at the measured level. Check photo sightlines against source LiDAR.')
+    mapped_outlines = [node for node in node_index.values()
+                       if node.get('kind') == 'mapped_traffic_island' and
+                       (node.get('observed_outline') or (node.get('boundary') and node.get('source_file')))]
+    for island, lane, measurement in inferred_movement_relations(mapped_outlines, lanes.values()):
+        evidence = [*measurement.pop('outline_evidence'), str(scene_path)]
+        put_edge(island, 'overlaps_inferred_movement_xy', lane, status='candidate',
+                 measurement='mapped_island_inferred_movement_xy', **measurement, evidence=evidence,
+                 question='Check the curb at this level and the actual vehicle sweep. Preserve the verified entry, exit and traffic permissions.')
     for key,lane in lanes.items():
         if lane.get('source')!='osm_sumo' or lane.get('internal'):continue
         road_id='osm:way:'+lane.get('edge_id','').lstrip('-').split('#')[0]
@@ -82,6 +145,18 @@ def enrich(data, scene, scene_path):
     for road in scene['roads']:
         for node_id in road['node_ids']:
             roads_by_node.setdefault(node_id, []).append(road)
+    joined_walks = {}
+    for node_id, owners in roads_by_node.items():
+        for walk in owners:
+            if 'mapped_walk' not in node_index[walk['id']]:
+                continue
+            for other in owners:
+                if walk['id'] != other['id']:
+                    pair = tuple(sorted((walk['id'], other['id'])))
+                    joined_walks.setdefault(pair, set()).add(node_id)
+    for (a, b), ids in joined_walks.items():
+        put_edge(a, 'shares_mapped_walk_node', b, status='source', measurement='mapped_walk_shared_nodes',
+                 osm_nodes=sorted(ids), evidence=[str(scene_path)])
     for control in scene['controls']:
         put_node(dict(id=control['id'], kind='source_control', control_type=control['kind'],
                            **{k:v for k,v in control.items() if k not in ('id','kind')}))
@@ -93,7 +168,6 @@ def enrich(data, scene, scene_path):
             if control['kind'] != 'stop' or direction not in ('forward', 'backward'):
                 continue
             points = road['reference_line']; index = road['node_ids'].index(node_id)
-            # Use OSM way order and direction tags to resolve ambiguous source orientations.
             tangent = unit(points[max(0,index-1)], points[min(len(points)-1,index+1)])
             if direction == 'backward':
                 tangent = tuple(-v for v in tangent)
@@ -120,21 +194,21 @@ def enrich(data, scene, scene_path):
                 put_edge(obj['id'], 'candidate_same_control', control['id'],
                          status='candidate', distance_m=distance,
                          evidence=['evidence:'+obj['track_uuid'],control['id']])
-    data['scope'] = ('Task/evidence/traffic dependency graph. Source topology, measured geometry, '
-                     'candidate associations and reviewed relations are distinct. '
-                     'No candidate relation is executable traffic authority.')
+    data['scope'] = ('Traffic graph linking tasks, source topology, measurements, and review decisions. '
+                     'Candidate links require review before use.')
     return data
 
 
 def task_packet(data, ids, hops=2):
-    """Traverse typed traffic dependencies, then attach their source evidence."""
     graph = nx.MultiDiGraph()
     graph.add_nodes_from(n['id'] for n in data['nodes'])
     relations = {'successor','controls_lane','candidate_controls','candidate_same_control',
                  'on_source_way','attached_above','identifies_road','depends_on','requires_review','affects_view',
                  'realized_as','reviewed_by','accesses_region','supported_by_surface','appearance_from',
                  'candidate_regulates_road','bounds_access','supports_parking','occupies_surface',
-                 'joins_surface','shares_height_profile','maintains_distribution'}
+                 'joins_surface','shares_height_profile','maintains_distribution','crosses_above_tunnel',
+                 'shares_mapped_walk_node','separates_deck_from_ground','crosses_below_or_above',
+                 'overlaps_surveyed_lane_xy','beside_surveyed_lane_xy','overlaps_inferred_movement_xy'}
     for e in data['edges']:
         if e['relation'] in relations:
             graph.add_edge(e['source'],e['target'],key=e['relation'])
@@ -151,13 +225,11 @@ def task_packet(data, ids, hops=2):
 
 
 def latest_decisions(data):
-    # Construction annotations remain in the graph but are not object selections.
     return {(d['task'],d['source_id']):d for d in data['decisions']
             if 'task' in d and 'source_id' in d}
 
 
 def compile_conditions(data, scene, task=None):
-    """Separate immutable source data, selected generation and unresolved evidence."""
     nodes={n['id']:n for n in data['nodes']}
     selected=[d for d in latest_decisions(data).values() if task is None or d['task']==task]
     lanes={l['id']:l for l in scene.get('fusion_map',{}).get('lanes',scene['lanes'])}
@@ -165,9 +237,28 @@ def compile_conditions(data, scene, task=None):
     for lane in lanes.values():
         for target in lane['successors']:
             if target in predecessors:predecessors[target].append(lane)
-    roads=[]; native=[]; unresolved=[]
+    roads=[]; native=[]; unresolved=[]; walking_details=[]
+    crossings_by_way = {}
+    walk_joins = {}
+    source_roads = {r['id']: r for r in scene.get('roads', [])}
+    for edge in data['edges']:
+        if edge['relation'] == 'crosses_above_tunnel':
+            for way in (edge['source'], edge['target']):
+                crossings_by_way.setdefault(way, []).append(edge)
+        elif edge['relation'] == 'shares_mapped_walk_node':
+            for way in (edge['source'], edge['target']):
+                walk_joins.setdefault(way, []).append(edge)
     for d in selected:
         key=d['source_id'];node=nodes[key]
+        assessed = []
+        for detail in d.get('walking_details', []):
+            if detail['source_id'] != key:
+                raise ValueError(f'Walking detail must describe the selected source {key}')
+            item = dict(deepcopy(detail), disposition=walking_disposition(detail))
+            assessed.append(item)
+            if item['disposition'] == 'seek_evidence':
+                unresolved.append(item)
+        walking_details.extend(assessed)
         pending=node.get('task_status',{}).get(d['task'],{}).get('missing',[])
         if d['choice']=='seek_evidence' or pending:
             unresolved.append({**deepcopy(d),'pending_properties':pending})
@@ -185,22 +276,47 @@ def compile_conditions(data, scene, task=None):
                            'dimensions_lwh_m':node.get('median_dimensions_lwh_m')})
             if 'review_views' in d:
                 native[-1]['review_views']=deepcopy(d['review_views'])
+            if assessed:
+                native[-1]['walking_details'] = assessed
+            if node['kind'] == 'mapped_traffic_island':
+                footprint = {k:deepcopy(node[k]) for k in
+                             ('osm_way_id','source_file','tags','boundary','observed_outline') if k in node}
+                footprint['height_status'] = node.get('height_status', 'unknown')
+                native[-1]['mapped_footprint'] = footprint
+            if node.get('two_way_left_turn_lane'):
+                native[-1]['two_way_left_turn_lane'] = deepcopy(node['two_way_left_turn_lane'])
+            if node.get('pavement_tags'):
+                native[-1]['pavement_tags'] = deepcopy(node['pavement_tags'])
+            if key in crossings_by_way:
+                native[-1]['source_layer_crossings'] = deepcopy(crossings_by_way[key])
+            if node.get('mapped_walk') and key in source_roads:
+                raw = source_roads[key]
+                native[-1]['mapped_walk'] = dict(deepcopy(node['mapped_walk']),
+                    node_ids=list(raw['node_ids']), reference_line=deepcopy(raw['reference_line']))
+            if key in walk_joins:
+                native[-1]['source_path_joins'] = deepcopy(walk_joins[key])
             if node.get('native_construction'):
                 native[-1]['native_construction']=deepcopy(node['native_construction'])
             if node.get('appearance'):
                 native[-1]['appearance']=deepcopy(node['appearance'])
     generated={r['source_id'] for r in roads}
-    height_only=sorted({key for row in native if row['choice'] in ('retain','enhance')
-                        for key in row.get('native_construction',{}).get('mutable_height_lane_ids',[])})
+    bridges = [node['content'] for node in nodes.values() if node.get('kind') == 'source_bridge_deck']
+    decks = dict(kind='bridge_decks', profiles=[b for b in bridges if 'reason' not in b],
+                 review=[b for b in bridges if 'reason' in b])
+    height_only={key for row in native if row['choice'] in ('retain','enhance')
+                 for key in row.get('native_construction',{}).get('mutable_height_lane_ids',[])}
+    height_only.update(key for plan in decks['profiles'] if not plan.get('preserve_source_height')
+                       for key in plan.get('mutable_height_lane_ids', []))
     relations=[e for e in data['edges'] if e['relation']=='controls_lane' and e.get('status')=='confirmed']
     return {'source_scene':data['source_scene'],'task':task,'road':{'generate':roads,
                 'retain_lane_ids':[k for k in lanes if k not in generated],
-                'height_only_revision_lane_ids':height_only,
+                'height_only_revision_lane_ids':sorted(height_only),
+                **({'bridge_decks':decks} if bridges else {}),
                 'preserve_all_topology':True},
             'native_objects':native,'confirmed_control_relations':relations,
             'appearance':{'preserve':[r for r in native if r['required_properties']],
                           'rule':'Keep these objects and their required properties in native 3D. Cosmos supplies appearance proposals, never traffic authority or replacements for verified text.'},
-            'unresolved':unresolved,
+            'unresolved':unresolved, **({'walking_details':walking_details} if walking_details else {}),
             'scope':'Compiled selection and preservation conditions for generation and native checks.'}
 
 
@@ -230,8 +346,6 @@ def check_road_candidate(source, candidate, conditions):
         key=request['source_id'];line=after.get(key,{}).get('centerline',[])
         if not line:
             boundary_changes.append(key);continue
-        # Jointly generated neighbours share their accepted port. Outside the
-        # selected repair set, the original source boundary remains fixed.
         def neighbour(l):return after[l['id']] if l['id'] in generated else l
         for own_end,other_end,neighbors in ((0,-1,request['incoming']),(-1,0,request['outgoing'])):
             for l in neighbors:
@@ -250,11 +364,10 @@ def check_road_candidate(source, candidate, conditions):
 
 
 def attach_runtime_coverage(data, run, path):
-    """Associate a driving run's configured routes with traffic-control approaches."""
     run_id='run:'+str(path)
     add_node(data,{'id':run_id,'kind':'runtime_observation','source':str(path),
                    'map':run['map'],'controller':run['controller'],
-                   'scope':'Configured navigation context, not observed lane traversal or STOP compliance.'})
+                   'scope':'Navigation context for route planning. Verify lane traversal and stop behavior during driving.'})
     lane_routes={}
     for route,nav in run['navigation_by_route'].items():
         for lane in nav.get('navigation_context',{}).get('source_lane_ids',[]):
@@ -270,22 +383,27 @@ def attach_runtime_coverage(data, run, path):
                          'control_response_verified':False})
     data['runtime_reviews']=data.get('runtime_reviews',[])+[{'run':run_id,'coverage':coverage}]
     return {'run':str(path),'map':run['map'],'coverage':coverage,
-            'scope':'A route pass or zero collisions cannot complete an untested traffic-control dependency.'}
+            'scope':'Check each traffic control directly, including on collision-free routes.'}
 
 
 def condition_appearance_case(case, conditions, scope='scene_proposal'):
-    """Compile soft appearance conditions into a Cosmos prompt.
-
-    Exact text and traffic-control geometry are represented by native assets.
-    """
     case=deepcopy(case)
     requirements=[{'source_id':r['source_id'],'content':r['content'],
                    'preserve_properties':r['required_properties']}
                   for r in conditions['appearance']['preserve']]
     import json
+    mapped_pavement = {}
     if scope=='material_only':
         instruction=(' Generate only the requested material sample. Do not paint text, road signs, '
                      'vehicles or lane markings into it. Source objects and lettering are separate native assets.')
+        family = case.get('material', {}).get('family')
+        for item in conditions.get('native_objects', []):
+            appearance = item.get('appearance', {})
+            if family and appearance.get('family') == family:
+                mapped_pavement.update(appearance.get('mapped_pavement', {}))
+        if mapped_pavement:
+            finishes = list(dict.fromkeys(json.dumps(t, sort_keys=True) for t in mapped_pavement.values()))
+            instruction += ' Match the source road surface properties ' + ', '.join(finishes) + '.'
     else:
         instruction=(' Preserve the recorded scene layout and road-control objects. '
                      'Do not invent traffic markings or change sign content. '
@@ -297,15 +415,20 @@ def condition_appearance_case(case, conditions, scope='scene_proposal'):
     case['information_conditions']={'requirements':requirements,
         'generation_scope':scope,
         'unresolved':[d['source_id'] for d in conditions['unresolved']],
-        'scope':'Soft appearance guidance only. Native assets and property review enforce retained information.'}
+        'scope':'Appearance guidance for generation. Verify retained properties on native assets.'}
+    if mapped_pavement:
+        case['information_conditions']['mapped_pavement'] = mapped_pavement
     return case
 
 
 def review(data, realized, realization_path):
-    """Write explicit property feedback back into the graph; preserve review history."""
     lookup={r['source_id']:r for r in realized['objects']}
     feedback=[]
-    for (task,key),decision in latest_decisions(data).items():
+    decisions = latest_decisions(data)
+    incomplete = [key for (_,key),d in decisions.items() if not isinstance(d.get('required_properties'),list)]
+    if incomplete:
+        raise ValueError('Specify required_properties for graph decisions: '+', '.join(incomplete))
+    for (task,key),decision in decisions.items():
         item=lookup.get(key,{})
         properties=dict(item.get('verified_properties',{}))
         coverage=None
@@ -335,8 +458,14 @@ def review(data, realized, realization_path):
             actions.append({'action':'inspect_access_surface','packet_roots':[key],
                             'need':'Check source entrance, road/surface connection, curb height profile and obstruction geometry; a land-cover mask is insufficient.'})
         if 'complete_window_coverage' in missing:
-            actions.append({'action':'inspect_full_observation_window','packet_roots':[key],
-                            'need':'Use the complete trajectory and view margin; inspect first/last frames and intermediate frontage. A repaired early entrance does not cover the whole clip.'})
+            if coverage['unreviewed_views'] or not coverage['required_views']:
+                actions.append({'action':'inspect_full_observation_window','packet_roots':[key],
+                                'view_ids':coverage['unreviewed_views'],
+                                'need':'Complete the declared source/native inspection views, including trajectory endpoints and intermediate frontage; retain the views already inspected.'})
+            if coverage['unresolved_views']:
+                actions.append({'action':'resolve_observation_view_findings','packet_roots':[key],
+                                'view_ids':coverage['unresolved_views'],
+                                'need':'Resolve the recorded findings or pending judgments in these inspected views, then review affected and neighboring views. Reuse unchanged accepted evidence.'})
         if 'image_access_review' in missing:
             actions.append({'action':'retrieve_access_views','packet_roots':[key],
                             'need':'Use the source-connected service-way mouth to retrieve camera evidence; distinguish a visible vehicle exit from an unseen or nonvehicle path before construction.'})
@@ -379,5 +508,5 @@ def review(data, realized, realization_path):
         node.setdefault('task_status',{})[task]={'complete':complete,'missing':missing,'review':review_id}
         node['realization']='reviewed' if all(v['complete'] for v in node['task_status'].values()) else 'needs_review'
         feedback.append(row)
-    return {'scope':'Selected property checks with explicit evidence, not automatic scene fidelity or independent image review.',
+    return {'scope':'Evidence for selected graph properties. Review rendered images separately.',
             'feedback':feedback,'pending':sum(not r['complete_for_requested_properties'] for r in feedback)}

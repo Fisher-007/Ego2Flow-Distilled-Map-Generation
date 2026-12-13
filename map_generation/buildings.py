@@ -1,4 +1,4 @@
-"""OSM building masses with explicit height assumptions and courtyard holes."""
+"""Generate building volumes and courtyards from OSM footprints."""
 
 from pathlib import Path
 import xml.etree.ElementTree as ET
@@ -7,8 +7,6 @@ import numpy as np
 from shapely.geometry import LineString, Point, Polygon, box
 from shapely.ops import polygonize, unary_union
 from shapely.strtree import STRtree
-
-from .coordinates import LocalFrame
 
 
 def _polygons(geometry):
@@ -48,7 +46,8 @@ def _ground_samples(polygon, step=2.0):
 
 
 def read_building_records(config, data_root, bounds):
-    """Read complete source outline/part polygons without height realization."""
+    from .coordinates import LocalFrame
+
     roi = box(*bounds)
     frame = LocalFrame(config["city"], config["coordinates"]["origin_city_xyz"])
     osm = ET.parse(Path(data_root)/config["sources"]["osm"]).getroot()
@@ -93,12 +92,6 @@ def read_building_records(config, data_root, bounds):
 
 def build_buildings(scene, config, data_root, terrain, bounds=None,
                     default_height_m=None, level_height_m=None):
-    """Return non-overlapping outline/part masses intersecting selection bounds.
-
-    A level foundation starts at the lowest sampled ground and a flat roof is
-    placed one nominal building height above the highest sampled ground. Whole
-    source footprints are retained; the DEM must cover their complete extent.
-    """
     coarse = config["coarse"]
     default_height_m = default_height_m if default_height_m is not None else coarse["default_building_height_m"]
     level_height_m = level_height_m if level_height_m is not None else coarse["building_level_height_m"]
@@ -115,7 +108,6 @@ def build_buildings(scene, config, data_root, terrain, bounds=None,
     for part in parts:
         parents = [r for r in nearby_outlines(part["shape"]) if r["shape"].intersection(part["shape"]).area >= 0.99*part["shape"].area]
         part["parent"] = min(parents, key=lambda r: r["shape"].area) if parents else None
-    # Merge nested unknown-height outlines while retaining both source records.
     absorbed = set()
     for record in outlines:
         if any(k in record["tags"] for k in ("height", "building:levels")):

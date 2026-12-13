@@ -1,4 +1,5 @@
 """Place source-measured signal displays using the native CARLA controller Blueprint."""
+import copy
 import json
 import math
 from pathlib import Path
@@ -13,7 +14,6 @@ def emitter_position(component):
 
 
 def hide_logical_display(unreal, actor):
-    """Persist hidden display geometry while retaining the signal control."""
     actor.modify()
     actor.set_actor_hidden_in_game(True)
     components = actor.get_components_by_class(unreal.StaticMeshComponent)
@@ -21,6 +21,117 @@ def hide_logical_display(unreal, actor):
         c.set_visibility(False, False)
         c.set_hidden_in_game(True)
         c.set_collision_profile_name('NoCollision')
+
+
+def replace_logical_displays(unreal, specifications, blueprint_path):
+    from scripts.build.native_scene_state import snapshot, difference
+    from scripts.build.configure_saved_signal_events import controller_snapshot
+    from scripts.build.configure_saved_signal_volumes import transform, transform_error
+    from scripts.build.register_native_signal_groups import register_current_level, inspect_registry
+    level, lib = unreal.EditorLevelLibrary, unreal.EditorAssetLibrary
+    before, controllers = snapshot(), controller_snapshot()
+    actors = {a.get_name(): a for a in level.get_all_level_actors()}
+    managers = [a for a in actors.values() if isinstance(a, unreal.TrafficLightManager)]
+    if len(managers) != 1:
+        raise ValueError('Expected the current native registry')
+    models = dict(managers[0].get_editor_property('traffic_signs_models'))
+    selected, removed = [], set()
+    for spec in specifications:
+        if not spec['evidence']:
+            raise ValueError('Display retirement requires reviewed source evidence')
+        found = [a for a in actors.values()
+                 if hasattr(a, 'get_traffic_light_component')
+                 and a.get_traffic_light_component()
+                 and a.get_traffic_light_component().get_sign_id() == spec['signal_id']]
+        if len(found) != 1 or found[0].get_actor_label() != spec['actor_label']:
+            raise ValueError('Reviewed signal/actor identity differs')
+        old = found[0]
+        names = {c.get_name() for c in old.get_components_by_class(unreal.StaticMeshComponent)
+                 if c.get_editor_property('static_mesh')}
+        if names != set(spec['expected_mesh_components']):
+            raise ValueError('Current display differs from the reviewed retirement set')
+        tags = list(old.get_editor_property('tags'))
+        if unreal.Name('MAP_UseOpenDriveTriggers') not in tags:
+            raise ValueError('This entry requires an already reviewed native lane-trigger control')
+        selected.append((spec, old, tags))
+        removed.update(':PersistentLevel.' + old.get_name() + '.' + name for name in names)
+    if lib.does_asset_exist(blueprint_path):
+        blueprint = lib.load_asset(blueprint_path)
+    else:
+        folder, name = blueprint_path.rsplit('/', 1)
+        factory = unreal.BlueprintFactory()
+        factory.set_editor_property('parent_class', unreal.TrafficLightBase)
+        blueprint = unreal.AssetToolsHelpers.get_asset_tools().create_asset(
+            name, folder, unreal.Blueprint, factory)
+        if blueprint is None or not lib.save_loaded_asset(blueprint, only_if_is_dirty=False):
+            raise RuntimeError('Cannot save private logical-control Blueprint')
+    replacements, records = {}, []
+    expected_controls = copy.deepcopy(before['controls'])
+    classes = copy.deepcopy(before['actor_classes'])
+    for spec, old, tags in selected:
+        placement = old.get_actor_transform()
+        new = level.spawn_actor_from_object(blueprint, old.get_actor_location(), old.get_actor_rotation())
+        if new is None or not isinstance(new, unreal.TrafficLightBase):
+            raise RuntimeError('Private replacement is not a native traffic light')
+        new.set_actor_label('MAP_LogicalSignal_' + spec['signal_id'])
+        new.set_actor_transform(placement, False, True)
+        new.set_editor_property('tags', tags)
+        component = new.get_traffic_light_component()
+        component.set_sign_id(spec['signal_id'])
+        new.set_traffic_light_state(old.get_traffic_light_state())
+        if new.get_components_by_class(unreal.StaticMeshComponent) or new.get_components_by_class(unreal.BoxComponent):
+            raise RuntimeError('Logical replacement unexpectedly contains display or legacy trigger geometry')
+        error = transform_error(transform(placement), transform(new.get_actor_transform()))
+        if error['position_m'] > .002 or error['angle_deg'] > .001 or error['scale'] > 1e-6:
+            raise RuntimeError('Replacement changed the native anchor')
+        replacements[old.get_name()] = new
+        old_class, new_class = old.get_class().get_path_name(), new.get_class().get_path_name()
+        classes[old_class] -= 1
+        if not classes[old_class]:
+            del classes[old_class]
+        classes[new_class] = classes.get(new_class, 0) + 1
+        for state in expected_controls:
+            if state['signal_id'] == spec['signal_id']:
+                state.update(label=new.get_actor_label(), components=[])
+        records.append(dict(condition=spec, source_actor=old.get_name(), actor=new.get_name(),
+                            label=new.get_actor_label(), placement_error=error))
+    expected_controllers = copy.deepcopy(controllers)
+    for group_state in expected_controllers:
+        group = actors[group_state['name']]
+        available = {c.get_name(): c for c in group.get_controllers()}
+        for state in group_state['controllers']:
+            if not any(m and m['owner'] in replacements for m in state['members']):
+                continue
+            controller = available[state['name']]
+            controller.empty_traffic_lights()
+            for member in state['members']:
+                actor = replacements.get(member['owner'], actors[member['owner']])
+                component = actor.get_traffic_light_component()
+                if component.get_sign_id() != member['signal_id']:
+                    raise RuntimeError('Native member identity changed')
+                member.update(owner=actor.get_name(), name=component.get_name())
+                controller.add_traffic_light(component)
+    for _, old, _ in selected:
+        if not level.destroy_actor(old):
+            raise RuntimeError('Cannot retire reviewed false display')
+    if controller_snapshot() != expected_controllers:
+        raise RuntimeError('Controller program/membership changed beyond declared owner remapping')
+    register_current_level(unreal, False)
+    manager = next(a for a in level.get_all_level_actors() if isinstance(a, unreal.TrafficLightManager))
+    manager.set_editor_property('traffic_signs_models', models)
+    registry = inspect_registry(unreal, manager)
+    after = snapshot()
+    delta = difference(before, after)
+    if set(delta['missing']) != removed or delta['extra'] or delta['changed']:
+        raise RuntimeError('Unrelated static geometry changed')
+    if after['controls'] != expected_controls or after['actor_classes'] != classes:
+        raise RuntimeError('Unexpected control/class changes')
+    if not registry['passed'] or registry['component_count'] != len(before['controls']):
+        raise RuntimeError('Native control registry differs')
+    return dict(before=before, after=after, difference=delta, replacements=records,
+                controller_snapshot_expected=expected_controllers, registry=registry,
+                factories={str(k): v.get_path_name() for k, v in models.items()},
+                saved=False, independent_readback='required', natural_runtime_response='required')
 
 
 def head_display_yaw(settings, head):
@@ -32,14 +143,32 @@ def rotate_head_point(point, pivot, yaw_delta_deg):
     x,y=point[0]-pivot[0],point[1]-pivot[1]
     return [pivot[0]+c*x-s*y,pivot[1]+s*x+c*y,point[2]]
 
+def complete_repeated_head_anchors(settings, records):
+    heads = settings['heads']
+    if len(heads) <= 2:
+        return
+    for head, record in zip(heads[:2], records):
+        head['green_emitter_local_m'] = record['green_emitter_local_m']
+    base, measured = heads[0], records[0]
+    offset = [g-e for g, e in zip(measured['green_emitter_local_m'],
+                                  measured['emitter_local_m'])]
+    for head in heads[2:]:
+        if 'green_emitter_local_m' in head:
+            continue
+        if (head.get('emitter_color', 'Green') != base.get('emitter_color', 'Green')
+                or head.get('layout', 'vertical') != base.get('layout', 'vertical')):
+            raise ValueError('Repeated head needs an explicit green anchor for a different color or layout')
+        local_delta = head_display_yaw(settings, base)-head_display_yaw(settings, head)
+        turned = rotate_head_point(offset, [0., 0., 0.], local_delta)
+        head['green_emitter_local_m'] = [p+d for p, d in zip(head['emitter_local_m'], turned)]
+
+
 def orient_head_groups(unreal, settings, components, groups):
-    """Orient each display around its measured emitter, retaining its control."""
     base_yaw=90.-math.degrees(settings['approach_heading_local_rad'])
     selected=list(zip(settings['heads'],groups))
     deltas=[head_display_yaw(settings,h)-base_yaw for h,_ in selected]
     if not any(deltas):return []
     targets={};records=[]
-    # Snapshot every group before moving a parent in the native hierarchy.
     for (head,names),delta in zip(selected,deltas):
         color=head.get('emitter_color','Green')
         emitter=names[{'Green':0,'Yellow':1,'Red':2}[color]]
@@ -70,7 +199,6 @@ def orient_head_groups(unreal, settings, components, groups):
     return records
 
 def rotated_head_copy(unreal, transform, base_center, offset, yaw_delta_deg):
-    """Express a world-space head rotation/translation in mesh coordinates."""
     origin=transform.translation
     rotated=rotate_head_point([origin.x,origin.y,origin.z],base_center,yaw_delta_deg)
     target=unreal.Vector(*[rotated[i]+offset[i] for i in range(3)])
@@ -83,11 +211,6 @@ def rotated_head_copy(unreal, transform, base_center, offset, yaw_delta_deg):
 
 
 def orient_upright_lamp_hoods(unreal, components, names, yaw):
-    """Keep native lamp hoods upright without moving their observed centers.
-
-    Horizontal head rows still use horizontal backing geometry. The selected
-    native lamp meshes retain the downward hood opening used by upright heads.
-    """
     records = []
     for name in names[:3]:
         component = components[name]
@@ -151,19 +274,15 @@ def place_heads(unreal, settings):
 
 
 def prepare_emissive_blueprint(unreal, stock_asset, material_root):
-    """Copy native state logic with its colored material references using Unreal."""
     lib=unreal.EditorAssetLibrary
     root=material_root.rstrip('/')+'/NativeDisplay'
     source_root=stock_asset.rsplit('/',1)[0]
     packages={stock_asset:root+'/'+stock_asset.rsplit('/',1)[1]}
     names={'Red':'MI_Streetlights_2','Yellow':'MI_Streetlights_1','Green':'MI_Streetlights_3'}
     packages.update({source_root+'/'+name:root+'/'+name for name in names.values()})
-    # Load the source Blueprint before AdvancedCopyPackages.
     for source in packages:
         if lib.load_asset(source) is None:
             raise RuntimeError('Cannot load native signal copy source: '+source)
-    # Reuse an already persisted complete set. Replacing referenced materials
-    # after a level loads can fail duplication and retain stock Blueprint links.
     if not all(lib.does_asset_exist(destination) for destination in packages.values()):
         if not unreal.MapBuilderAssetLibrary.copy_asset_packages(packages):
             raise RuntimeError('Native reference-preserving signal asset copy failed')
@@ -181,7 +300,6 @@ def prepare_emissive_blueprint(unreal, stock_asset, material_root):
 
 
 def repeat_display_geometry(unreal, settings, components, names):
-    """Repeat lamp meshes within the existing state-driven component and material slots."""
     extra = settings['heads'][2:]
     if not extra:
         return []
@@ -204,7 +322,6 @@ def repeat_display_geometry(unreal, settings, components, names):
         for head,offset in zip(extra,offsets):
             target = origin + unreal.Vector(*offset)
             local = unreal.MathLibrary.inverse_transform_location(transform, target)-local_origin
-            # UE4 Python keyword construction otherwise zeroes unspecified scale.
             copy = unreal.Transform()
             copy.translation = local
             delta=head_display_yaw(settings,head)-base_yaw
@@ -230,7 +347,6 @@ def repeat_display_geometry(unreal, settings, components, names):
 
 
 def place_control(unreal, settings, anchor, controller_id, group=None):
-    """Keep the native control anchor while positioning observed displays."""
     level,lib=unreal.EditorLevelLibrary,unreal.EditorAssetLibrary
     asset='/Game/Carla/Static/TrafficLight/Streetlights_01/BP_TrafficLight02'
     emission_materials={}
@@ -240,20 +356,19 @@ def place_control(unreal, settings, anchor, controller_id, group=None):
     yaw=90.-math.degrees(settings['approach_heading_local_rad'])
     actor=level.spawn_actor_from_object(lib.load_asset(asset),origin,unreal.Rotator(yaw=yaw))
     actor.set_actor_label('MAP_ObservedSignal_'+settings['signal_id'])
+    if settings.get('use_opendrive_triggers'):
+        actor.set_editor_property('tags', list(actor.get_editor_property('tags')) + [unreal.Name('MAP_UseOpenDriveTriggers')])
     components={c.get_name():c for c in actor.get_components_by_class(unreal.StaticMeshComponent)}
     groups=[
         ['GreenLight','YellowLight','RedLight','Roadsign_TrafficLights_BotCover','Roadsign_TrafficLights_TopCover'],
         ['GreenLight2','YellowLight2','RedLight2','basecover','StreetLight2']]
     visible=set(sum(groups[:min(len(settings['heads']),2)],[]));records=[]
-    # Serialize the original colored materials used by Blueprint initialization.
     original_materials = {name: [c.get_material(i) for i in range(c.get_num_materials())]
                           for name,c in components.items()}
     for name,c in components.items():
         c.set_collision_profile_name('NoCollision')
         if name not in visible:
             c.set_visibility(False,True);c.set_hidden_in_game(True)
-    # Stock mast visibility propagates through its child hierarchy. Restore only
-    # the selected head components after hiding unwanted stock geometry.
     for name in visible:
         components[name].set_visibility(True,False)
         components[name].set_hidden_in_game(False)
@@ -268,8 +383,6 @@ def place_control(unreal, settings, anchor, controller_id, group=None):
         for name in names:
             p=components[name].get_world_location()
             if head.get('layout') == 'horizontal':
-                # Stock heads share upright mesh axes. Pitch around local Y:
-                # top/red -> viewer-left, while the original facing is retained.
                 delta=unreal.MathLibrary.inverse_transform_direction(actor.get_actor_transform(),
                     p-unreal.Vector(*current))
                 turned=unreal.Vector(-delta.z,delta.y,delta.x)
@@ -303,6 +416,7 @@ def place_control(unreal, settings, anchor, controller_id, group=None):
                             measured_emitter_color=color,emitter_local_m=[actual[0]/100,-actual[1]/100,actual[2]/100],
                             error_m=math.sqrt(sum((actual[i]-desired[i])**2 for i in range(3)))/100))
     if max(r['error_m']for r in records)>.002:raise RuntimeError('Observed signal display placement exceeds 2 mm: '+json.dumps(records))
+    complete_repeated_head_anchors(settings, records)
     records.extend(repeat_display_geometry(unreal, settings, components, groups[0]))
     display_mesh_review=None
     if settings.get('display_mesh_manifest'):
@@ -323,14 +437,21 @@ def place_control(unreal, settings, anchor, controller_id, group=None):
         group.set_actor_label('MAP_SourceSignalGroup_'+str(settings['source_junction_id']))
         group.set_editor_property('junction_id',int(settings['source_junction_id']))
     controller=next((c for c in group.get_controllers()if c.get_controller_id()==str(controller_id)),None)
+    retained_state = None
     if controller is None:
         controller=unreal.TrafficLightController(outer=group,name='MAPController_'+str(controller_id))
         controller.set_controller_id(str(controller_id));group.add_controller(controller)
+    else:
+        members = [m for m in controller.get_traffic_lights() if m is not None]
+        previous = next((m for m in members if m.get_sign_id() == settings['signal_id']), None)
+        if previous is None and members:
+            previous = members[0]
+        retained_state = previous.get_light_state() if previous is not None else controller.get_current_state().state
     component=actor.get_traffic_light_component()
     component.set_sign_id(settings['signal_id']);controller.add_traffic_light(component)
     states=[]
     for state in [unreal.TrafficLightState.RED,unreal.TrafficLightState.YELLOW,unreal.TrafficLightState.GREEN]:
-        controller.set_traffic_lights_state(state)
+        component.set_light_state(state)
         states.append(dict(requested=str(state),observed=str(component.get_light_state()),
             lamp_materials={color: components[color+"Light"].get_material(1).get_path_name() for color in ("Red","Yellow","Green")}))
     if emission_materials:
@@ -340,9 +461,10 @@ def place_control(unreal, settings, anchor, controller_id, group=None):
     for name, materials in original_materials.items():
         for index, material in enumerate(materials):
             components[name].set_material(index, material)
-    # Geometry restoration can restore all three colored emission materials.
-    # Apply the native initial state last so inactive lenses remain off on load.
-    controller.reset_state()
+    if retained_state is None:
+        controller.reset_state()
+    else:
+        component.set_light_state(retained_state)
     return actor,dict(head_facing=head_facing,upright_lamp_hoods=upright_hood_records,display_mesh_review=display_mesh_review,emission_materials=emission_materials,original_display_materials_restored_before_initial_state=True,
 label=actor.get_actor_label(),blueprint=asset,signal_id=component.get_sign_id(),
         controller_id=component.get_controller().get_controller_id(),junction_id=component.get_group().get_junction_id(),
@@ -358,7 +480,6 @@ label=actor.get_actor_label(),blueprint=asset,signal_id=component.get_sign_id(),
 
 
 def preserve_group_companions(unreal, group, members):
-    """Serialize unchanged companion controls in the same native junction group."""
     level,lib=unreal.EditorLevelLibrary,unreal.EditorAssetLibrary
     records=[]
     for member in members:
@@ -385,7 +506,6 @@ def preserve_group_companions(unreal, group, members):
 
 
 def preserve_native_groups(unreal, groups):
-    """Persist selected neighboring controls at their original anchors."""
     level,lib=unreal.EditorLevelLibrary,unreal.EditorAssetLibrary
     records=[]
     for settings in groups:
@@ -415,7 +535,6 @@ def preserve_native_groups(unreal, groups):
 
 
 def support_segments(settings):
-    """Return explicit reviewed segments or the original source mast layout."""
     if settings.get('support_segments') is not None:
         return [(s['id'], list(s['from_local_xyz_m']), list(s['to_local_xyz_m']),
                  float(s['diameter_m'])) for s in settings['support_segments']]
@@ -434,7 +553,6 @@ def support_segments(settings):
 
 
 def place_mast(unreal, settings, label_prefix=None):
-    """Realize the recorded source-constrained support with inferred dimensions."""
     support=settings['mast_support'];segments=support_segments(settings)
     level,lib=unreal.EditorLevelLibrary,unreal.EditorAssetLibrary
     mesh=lib.load_asset('/Engine/BasicShapes/Cylinder');bounds=mesh.get_bounds()
@@ -465,7 +583,7 @@ def configure(map_path,conditions_file,output,source_map=None):
             raise RuntimeError('Cannot clone source map for native controls')
     elif not level.load_level(map_path):raise RuntimeError('Cannot load target city map')
     q=json.loads(Path(conditions_file).read_text(encoding='utf-8'))
-    selected=[r['native_construction']['settings']for r in q['native_objects']
+    selected=[r['native_construction']['settings']for r in q.get('native_objects', [])
         if r.get('native_construction',{}).get('kind')=='observed_signal_heads']
     records=[];by_junction={}
     for settings in selected:
@@ -490,7 +608,6 @@ def configure(map_path,conditions_file,output,source_map=None):
         for actor in list(level.get_all_level_actors()):
             if isinstance(actor,unreal.TrafficLightGroup) and actor.get_junction_id()==junction:
                 level.destroy_actor(actor)
-        # Create all observed directions before restoring companion controls.
         group=None;group_records=[]
         for settings in selections:
             anchor=members[settings['signal_id']]
@@ -505,15 +622,20 @@ def configure(map_path,conditions_file,output,source_map=None):
             record['companions']=companions;record['group_members']=actual
         records.extend(group_records)
     retained=preserve_native_groups(unreal,q.get('retained_native_signal_groups',[]))
+    replacement_report=None
+    if q.get('logical_display_replacements'):
+        settings=q['logical_display_replacements']
+        receipt=replace_logical_displays(unreal,settings['specifications'],settings['blueprint_path'])
+        replacement_report=str(Path(output).with_name('logical_display_replacements.json'))
+        Path(replacement_report).write_text(json.dumps(receipt,indent=2)+'\n',encoding='utf-8')
     if not level.save_current_level():raise RuntimeError('Cannot save observed source controls')
     Path(output).write_text(json.dumps(dict(map=map_path,source_map=source_map,conditions=conditions_file,objects=records,
-        retained_native_groups=retained,
+        retained_native_groups=retained,logical_display_replacements=replacement_report,
         source_phase_programs_modified=False,source_traffic_permissions_modified=False,
-        scope='Source-measured displays and source-constrained inferred support; actual full-map source-view and runtime review pending.'),indent=2)+'\n')
+        scope='Signal displays from measurements and supports estimated from source data. Verify placement and operation in CARLA.'),indent=2)+'\n')
 
 
 def rear_support_segment(segment, face_centers, rear_direction, clearance_m):
-    """Shift an inferred cylinder behind fixed face planes, keeping its shape."""
     name, a, b, diameter = segment
     norm = math.sqrt(sum(x*x for x in rear_direction))
     direction = [x/norm for x in rear_direction]
@@ -528,7 +650,6 @@ def rear_support_segment(segment, face_centers, rear_direction, clearance_m):
 
 
 def native_control_snapshot(unreal):
-    """Record existing displays and native bindings without changing lamp state."""
     rows=[]
     for actor in unreal.EditorLevelLibrary.get_all_level_actors():
         if not hasattr(actor, 'get_traffic_light_component'):
@@ -555,7 +676,6 @@ def native_control_snapshot(unreal):
 
 
 def configure_supports(map_path, conditions_file, output, source_map=None):
-    """Replace only source support actors; retain all existing display components."""
     import unreal
     if source_map is not None:
         raise ValueError('Clone the native map before a support-only update')
@@ -584,7 +704,7 @@ def configure_supports(map_path, conditions_file, output, source_map=None):
         operation='supports_only',objects=records,controls_unchanged=True,
         preserved_controls=before,source_phase_programs_modified=False,
         source_traffic_permissions_modified=False,
-        scope='Saved inferred supports only; independent reopen and actual source-view visibility remain required.'),
+        scope='Saved support geometry. Reload the map and check visibility from the source camera.'),
         indent=2)+'\n')
 
 

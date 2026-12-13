@@ -9,5 +9,6 @@ __pycache__/
 /outputs/
 /data/
 /weights/
+/tests/
 *.log
 .DS_Store

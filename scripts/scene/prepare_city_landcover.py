@@ -13,7 +13,6 @@ from map_generation.information_graph import add_node, add_edge, compile_conditi
 
 
 def source_pavement(scene, settings):
-    """Separate observed pavement extents and inferred tagged parking widths."""
     from collections import defaultdict
     from map_generation.roadside_parking import parallel_sides
     observed, tagged, records = [], [], []
@@ -46,13 +45,12 @@ def source_pavement(scene, settings):
             records.append(dict(source_id=road['id'], kind='source_tagged_roadside_parking',
                 source_tags=tags, sides=sides, inferred_width_m=width, area_m2=region.area))
     buildings = shapely.union_all([shapely.Polygon(row['exterior'], row.get('holes', [])) for row in scene['buildings']])
-    # AV2 owns the measured surface. Building disagreement is reported; the
-    # inferred roadside extension alone is clipped at existing foundations.
     source = shapely.union_all(observed)
     inferred = shapely.union_all(tagged).difference(buildings).difference(source)
     return source.union(inferred), dict(regions=records, observed_area_m2=source.area,
         inferred_tagged_area_m2=inferred.area, observed_building_overlap_m2=source.intersection(buildings).area,
-        scope='AV2 pavement footprint and OSM-tagged parking appearance. Width outside AV2 is inferred. Terrain support, curbs and observed-body contact require native review. No navigation lane or parking regulation added.')
+        scope='AV2 pavement and OSM parking materials with estimated widths outside AV2. Check support, curb geometry, and '
+              'vehicle contact in CARLA.')
 
 
 def main():

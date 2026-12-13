@@ -67,7 +67,6 @@ def controller_nodes(groups, layout='incoming'):
 
 
 def apply_controls(coarse, root, groups):
-    """Read signal attributes only; keep every retained lane and connection."""
     edges = {e.get('id'): e for e in root.findall('edge')}
     programs = [{"id": p.get('id'), "program_id": p.get('programID'), "type": p.get('type'),
         "phases": [dict(state=q.get('state'), duration_s=float(q.get('duration'))) for q in p.findall('phase')],
@@ -102,12 +101,6 @@ def apply_controls(coarse, root, groups):
 
 
 def external_phase_review(root, groups, reviewed_coactive_entries=None):
-    """Review source entry service and coordinated releases at each junction.
-
-    OSM may split one incoming direction across several carriageway edges.
-    Explicit source review can retain these SUMO co-releases; native merging
-    and yielding behaviour remains a driving check.
-    """
     reviewed_coactive_entries = reviewed_coactive_entries or {}
     edges = {e.get('id'): e for e in root.findall('edge')}
     indices = defaultdict(lambda: defaultdict(set))
@@ -134,4 +127,4 @@ def external_phase_review(root, groups, reviewed_coactive_entries=None):
             reviewed_coactive_entries=reviewed_coactive_entries.get(key, []),
             passed=all(p['entry_release_reviewed'] for p in phases) and len(served)==len(indices[key])))
     return dict(passed=bool(records) and all(r['passed'] for r in records), controllers=records,
-        scope='Source external entry phase separation. Native association and physical clearance/driving are checked separately.')
+        scope='Phase separation at external entries. Check signal association, clearance, and vehicle response in CARLA.')

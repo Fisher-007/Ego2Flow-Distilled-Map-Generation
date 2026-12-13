@@ -1,4 +1,4 @@
-"""Use reviewed graph decisions as native construction inputs."""
+"""Convert graph decisions into native map inputs."""
 from copy import deepcopy
 
 
@@ -33,5 +33,4 @@ def selected_appearance(conditions):
 
 
 def observed_accesses(features):
-    """Read single-access and multiple-access selections."""
     return features["accesses"] if "accesses" in features else [features["access"]]

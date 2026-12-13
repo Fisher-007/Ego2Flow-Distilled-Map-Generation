@@ -1,9 +1,4 @@
-"""Render AV2 actor snapshots with fixed source poses and calibrated cameras.
-
-Native assets use kinematic placement; the report records shape and category
-differences from the source cuboids.
-"""
-
+"""Render AV2 actor snapshots with fixed source poses and calibrated cameras."""
 import argparse
 import json
 import math
@@ -24,7 +19,6 @@ def transform(matrix):
 
 
 def actor_pose(box_pose, bounding_box):
-    """T_world_actor = T_world_source_box @ inverse(T_actor_blueprint_box)."""
     source = np.eye(4)
     source[:3, :3] = box_pose["rotation_matrix"]
     source[:3, 3] = box_pose["center_xyz_m"]
@@ -34,7 +28,6 @@ def actor_pose(box_pose, bounding_box):
 
 PREFERRED = {
     "BUS": ["vehicle.mitsubishi.fusorosa"],
-    # Class-compatible existing bus; exact school-bus geometry/color remains unmatched.
     "SCHOOL_BUS": ["vehicle.mitsubishi.fusorosa"],
     "REGULAR_VEHICLE": ["vehicle.lincoln.mkz_2020", "vehicle.audi.tt"],
     "BOX_TRUCK": ["vehicle.mercedes.sprinter"],
@@ -46,18 +39,11 @@ PREFERRED = {
 }
 
 
-def spawn_snapshot(world, snapshot, front_only=True, replay_assets=None, native_blueprints=None):
-    """Optionally substitute named tracks with dimension-checked rigid assets.
-
-    These assets retain source box poses and are for kinematic replay only.
-    A positive spawn mass makes CARLA's generic mesh movable; physics is then
-    disabled before placement, just as for the original vehicle blueprints.
-    """
+def spawn_snapshot(world, snapshot, front_only=True, replay_assets=None, native_blueprints=None, support_surface=None):
     library = world.get_blueprint_library()
     available = {bp.id: bp for bp in library}
     spawned, records, skipped = [], [], []
     selected = [row for row in snapshot["actors"] if not front_only or row.get("front_camera_box")]
-    # Query ground before placing actors and retain missing or mismatched support results.
     ground = {}
     for row in selected:
         center = row["carla_box_pose"]["center_xyz_m"]
@@ -89,7 +75,6 @@ def spawn_snapshot(world, snapshot, front_only=True, replay_assets=None, native_
             if blueprint.has_attribute('color') and row.get('appearance',{}).get('color_rgb'):
                 blueprint.set_attribute('color',','.join(map(str,row['appearance']['color_rgb'])))
             pose = row["carla_box_pose"]
-            # Spawn outside collisions, disable physics, then apply the source pose.
             initial = carla.Transform(carla.Location(pose["center_xyz_m"][0], pose["center_xyz_m"][1], pose["center_xyz_m"][2] + 1000.))
             actor = world.try_spawn_actor(blueprint, initial)
             if actor is None:
@@ -98,6 +83,8 @@ def spawn_snapshot(world, snapshot, front_only=True, replay_assets=None, native_
             spawned.append(actor)
             actor.set_simulate_physics(False)
             actor.set_enable_gravity(False)
+            if support_surface is not None:
+                support_surface.register_vehicle(actor, initial)
             if override:
                 actual_size = np.array([actor.bounding_box.extent.x, actor.bounding_box.extent.y, actor.bounding_box.extent.z]) * 2
                 if not np.allclose(actual_size, override["expected_dimensions_lwh_m"], atol=.01, rtol=0):
@@ -105,7 +92,6 @@ def spawn_snapshot(world, snapshot, front_only=True, replay_assets=None, native_
             target = actor_pose(pose, actor.bounding_box)
             anchored_box = None
             if override and 'source_anchor_local_xyz_m' in override:
-                # Transform the source cuboid-center anchor using the mesh's uniform scale.
                 anchor = np.asarray(override['source_anchor_local_xyz_m'], dtype=float) * float(override.get('uniform_scale', 1.0))
                 local_center = np.array([actor.bounding_box.location.x, actor.bounding_box.location.y, actor.bounding_box.location.z])
                 shift = np.asarray(pose['rotation_matrix']) @ (local_center - anchor)
@@ -145,13 +131,16 @@ def spawn_snapshot(world, snapshot, front_only=True, replay_assets=None, native_
         raise
 
 
-def placement_records(actors, records):
+def placement_records(actors, records, support_surface=None):
     by_id = {actor.id: actor for actor in actors}
     for row in records:
         actor = by_id[row["actor_id"]]
         actual = np.asarray(actor.get_transform().get_matrix())
         relative = np.asarray(carla.Transform(actor.bounding_box.location, actor.bounding_box.rotation).get_matrix())
         box = actual @ relative
+        fit = row.get('asset_surface_fit')
+        if support_surface is not None and fit and fit.get('method') == 'native_wheels':
+            fit['native_wheel_clearances_m'] = support_surface.native_wheel_clearances(actor.type_id,box)
         row["actual_box_center_xyz_m"] = box[:3, 3].tolist()
         row["box_center_error_m"] = float(np.linalg.norm(box[:3, 3] - row["source_box_pose"]["center_xyz_m"]))
         row["box_rotation_matrix_max_abs_error"] = float(np.max(np.abs(box[:3, :3] - row["source_box_pose"]["rotation_matrix"])))
@@ -192,7 +181,7 @@ def main():
     metadata["actor_snapshot"] = {"file": str(args.snapshot), "timestamp_ns": snapshot["timestamp_ns"],
                                   "alignment": "Past-only constant velocity/yaw estimates; no future annotations"}
     metadata["limitations"] = [text for text in metadata["limitations"] if not text.startswith("Static camera only:")]
-    metadata["limitations"].append("Actors use a causal source snapshot with approximate blueprint geometry; lighting and materials remain unmatched. No policy is evaluated.")
+    metadata["limitations"].append("Actors follow a causal source snapshot using approximate blueprint geometry. Lighting and materials come from the simulator.")
     (args.output / "camera.json").write_text(json.dumps(metadata, indent=2) + "\n")
     client = carla.Client("127.0.0.1", args.port)
     client.set_timeout(60.)
@@ -205,7 +194,7 @@ def main():
                         args.expected_map, args.warmup_frames, capture_gbuffers=args.gbuffers, capture_semantics=True)
         placement_records(actors, records)
         report = {"timestamp_ns": snapshot["timestamp_ns"], "snapshot_file": str(args.snapshot),
-            "scope": "One causal camera-time actor snapshot; fixed-pose reconstruction, not closed-loop motion or planner validation.",
+            "scope": "Fixed actor poses estimated from observations available at the camera timestamp.",
             "source_objects_total": len(snapshot["actors"]),
             "selection": "All source objects" if args.all_objects else "Objects whose projected cuboid envelope intersects the front camera",
             "selected_objects_total": sum(args.all_objects or row.get("front_camera_box") is not None for row in snapshot["actors"]),
@@ -214,11 +203,11 @@ def main():
             "spawned": len(actors), "actors": records, "skipped": skipped,
             "placement_passed": bool(records) and all(r["box_center_error_m"] < .001 and r["box_rotation_matrix_max_abs_error"] < 1e-5 for r in records),
             "render": result,
-            "limitations": ["Blueprint geometry is not rescaled; source/blueprint dimensions and unmatched categories remain explicit.",
-                            "Source box centers are not snapped to the ground; center-ray and box-bottom probes are not wheel-contact validation.",
-                            "Front-frustum selection is only for this view; off-camera shadows, reflections, full-world interactions and 360-degree reconstruction are not validated.",
-                            "No vehicle brake/indicator or traffic-light phase is inferred from cuboid motion.",
-                            "Actors remain at the estimated source-time pose during rendering; their CARLA velocity is not the observed velocity."]}
+            "limitations": ["Blueprints retain their size. The report lists both sets of dimensions and unmatched categories.",
+                            "Box centers retain their source height. Verify wheel contact separately from box probes.",
+                            "Selection covers the front camera frustum. Off-camera effects and interactions require separate checks.",
+                            "Brake lights, indicators, and signals require observations beyond cuboid motion.",
+                            "Actors hold their estimated source pose during rendering. Use source estimates for velocity."]}
         (args.output / "dynamic_replay_result.json").write_text(json.dumps(report, indent=2) + "\n")
         print(json.dumps({"spawned": report["spawned"], "skipped": len(skipped), "placement_passed": report["placement_passed"], "frame": result["frame"]}))
     finally:

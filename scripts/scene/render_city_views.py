@@ -6,7 +6,6 @@ from pathlib import Path
 
 
 def select_snapshot_actors(snapshot, selection_views, log_id, camera, timestamp_ns):
-    """Apply reviewed exact-view exclusions while retaining the source snapshot."""
     decisions = {actor['track_uuid']: actor for view in selection_views
                  if (view['log_id'], view['camera'], view['timestamp_ns']) ==
                  (log_id, camera, timestamp_ns)
@@ -50,7 +49,7 @@ def main():
     from scripts.scene.prepare_dynamic_replay import register_replay
     from scripts.scene.render_av2_view import prepare,render
     from scripts.scene.render_dynamic_av2_view import spawn_snapshot,placement_records
-    from scripts.scene.replay_asset_fit import Surface,catalog,choose,DIMENSION_MATCHED_CATEGORIES
+    from scripts.scene.replay_asset_fit import Surface,catalog,choose,contact_summary,surface_directory,DIMENSION_MATCHED_CATEGORIES
     replay_assets=json.loads(a.replay_assets.read_text())['tracks'] if a.replay_assets else {}
     scene=json.loads(a.scene.read_text());areas=json.loads(a.views.read_text())['areas']
     period_views=json.loads(a.period_assets.read_text())['views'] if a.period_assets else []
@@ -69,7 +68,8 @@ def main():
         for key,value in json.loads(a.weather.read_text()).items():setattr(weather,key,float(value))
         world.set_weather(weather)
     assets=catalog(world) if not a.prepare_only else [];results=[]
-    surface=Surface(a.surfaces) if a.surfaces and not a.prepare_only else None
+    surface_root=surface_directory(a.scene,a.surfaces)
+    surface=Surface(surface_root) if surface_root and not a.prepare_only else None
     (a.output/'vehicle_catalog.json').write_text(json.dumps(assets,indent=2)+'\n')
     signal_snapshot=None
     if a.signal_evidence and not a.prepare_only:
@@ -131,9 +131,9 @@ def main():
                 from scripts.scene.source_period_assets import spawn_fixed_period_meshes,readback_period_meshes
                 period_actors,period_records=spawn_fixed_period_meshes(world,period_pieces)
                 actors.extend(period_actors)
-                snapshot_actors,records,skipped=spawn_snapshot(world,render_snapshot,front_only=False,replay_assets=replay_assets,native_blueprints=native_blueprints)
+                snapshot_actors,records,skipped=spawn_snapshot(world,render_snapshot,front_only=False,replay_assets=replay_assets,native_blueprints=native_blueprints,support_surface=surface)
                 actors.extend(snapshot_actors)
-                context_actors,context_records,context_skipped=spawn_snapshot(world,dict(actors=context_rows),front_only=False,replay_assets=replay_assets,native_blueprints=native_blueprints) if context_rows else ([],[],[])
+                context_actors,context_records,context_skipped=spawn_snapshot(world,dict(actors=context_rows),front_only=False,replay_assets=replay_assets,native_blueprints=native_blueprints,support_surface=surface) if context_rows else ([],[],[])
                 actors.extend(context_actors)
                 for record in context_records:record['source_origin']='observed_runtime_context_not_av2_track'
                 if surface:
@@ -154,16 +154,15 @@ def main():
                 detail=dict(actors=records,skipped=skipped,source_snapshot=snapshot,
                     actor_selection_manifest=selection_record['manifest'],excluded_source_actors=excluded_source_actors,
                     source_period=dict(manifest=str(a.period_assets) if a.period_assets else None,
-                        pieces=period_records,scope='Stationary source-epoch objects, mass zero at declared poses. Removed after capture; no permanent navigation permission change.'),
+                        pieces=period_records,scope='Temporary stationary objects at recorded poses with zero mass. Remove after capture.'),
                     actor_interactions_manifest=str(a.actor_interactions) if a.actor_interactions else None,
                     interaction_results=interaction_results,
                     runtime_context=dict(manifest=str(a.runtime_context) if a.runtime_context else None,
                         source_objects=context_rows,actors=context_records,skipped=context_skipped,
-                        scope='Optional separately identified context; physics disabled and removed after this capture. Not AV2 tracks or trajectories.'),
+                        scope='Temporary scene context with physics disabled, tracked separately from AV2 actors.'),
                     replay_assets_manifest=str(a.replay_assets) if a.replay_assets else None,
                     unresolved_appearance=appearance.get('unresolved_tracks',{}),
                     scope=('Native shapes fitted to the source ground layer; original source cuboids, asset dimensions and support changes retained.' if surface else 'Native assets at source cuboid centers; dimensions and ground gaps reported.')+' Physics disabled for source snapshot review; separate controlled traffic runs measure driving.')
-                # Save placement inputs before reporting a camera-check failure.
                 (output/'actors.json').write_text(json.dumps(detail,indent=2)+'\n')
                 if signal_snapshot:
                     row['signal_observation']=signal_snapshot.apply(log_id,camera,view['timestamp_ns'])
@@ -187,6 +186,9 @@ def main():
                     source_period_pieces=len(period_records),
                     runtime_context_skipped=context_skipped,
                     camera_checks=metadata['geometry_checks'],source_view=view,output=str(output))
+                if surface:
+                    contact = contact_summary((r['track_uuid'],r.get('asset_support_fit')) for r in records+context_records)
+                    row.update(asset_contact_summary=contact,passed=row['passed'] and not contact['missing_support_by_track'])
             except Exception as error:
                 row.update(error_type=type(error).__name__,error=str(error))
             finally:

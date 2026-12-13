@@ -34,7 +34,7 @@ def main():
     p.add_argument('--page-size',type=int,default=12);a=p.parse_args()
     s=json.loads(a.scene.read_text());d=json.loads(a.handoffs.read_text());lanes={x['id']:x for x in s['fusion_map']['lanes']}
     rows=[measure(lanes,c)for c in d['conflict_components']];a.output.mkdir(parents=True,exist_ok=True)
-    (a.output/'mouth_measurements.json').write_text(json.dumps(dict(source_scene=str(a.scene),source_handoffs=str(a.handoffs),components=rows,scope='All conflicting observed successor mouths; signed overlap, heading and boundary gaps are measurements, not automatic permission to alter observed geometry.'),indent=2)+'\n')
+    (a.output/'mouth_measurements.json').write_text(json.dumps(dict(source_scene=str(a.scene),source_handoffs=str(a.handoffs),components=rows,scope='Signed overlap, heading, and boundary gaps at conflicting lane exits for geometry review.'),indent=2)+'\n')
     for page in range(0,len(rows),a.page_size):
         fig,axs=plt.subplots(4,3,figsize=(18,20))
         for ax,row in zip(axs.flat,rows[page:page+a.page_size]):

@@ -1,16 +1,10 @@
-"""Command-line adapter template for a learned driving policy."""
+"""Implement the driving policy adapter for dynamic review."""
 import argparse
 import json
 from pathlib import Path
 
 
 def run_policy(request, model_config, output_directory):
-    """Run the configured policy and return the dynamic-policy result.
-
-    Implement model loading, sensors, sustained demand, and control logging.
-    Release created actors and restore world settings on exit. See
-    docs/ADAPTERS.md and docs/LEAD_EXAMPLE.md for the interface.
-    """
     raise NotImplementedError('Implement run_policy with the configured learned driving policy.')
 
 

@@ -57,10 +57,12 @@ def run(run_directory, request_path, output):
     current = state['artifacts']['runtime_manifest']['path']
     if Path(request['runtime_manifest']).resolve() != Path(current).resolve():
         raise ValueError('Use the current compiled runtime_manifest')
-    request.update(kind='dynamic_policy', resources=config['resources']['map'],
-                   carla_root=config['carla_root'])
+    resources = config['resources']
+    slot = adapter.get('resource') or ('map' if 'map' in resources else next(iter(resources)))
+    resource = resources[slot]
+    request.update(kind='dynamic_policy', resources=resource, carla_root=config['carla_root'])
     output = Path(output).resolve()
-    result = execute(adapter, request, output, config['resources']['map'], config.get('environment'))
+    result = execute(adapter, request, output, resource, config.get('environment'))
     validate_result(result, name, revision, adapter['name'], output)
     if result['traffic']['observation_seconds'] + 1e-6 < request['observation_seconds']:
         raise ValueError('The observation ended early; retain it as a partial run, not a completed check')
@@ -70,7 +72,6 @@ def run(run_directory, request_path, output):
 
 
 def validate_workflow_artifact(path, config, revision):
-    """Execution completion is necessary; the Reviewer still judges map quality."""
     adapter = config.get('dynamic_policy')
     if not adapter:
         raise ValueError('Configure dynamic_policy before completing dynamic review')

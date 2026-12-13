@@ -1,4 +1,4 @@
-"""Apply reviewed appearance families to complete, supported city buildings."""
+"""Apply facade styles to the selected buildings."""
 import argparse
 from collections import Counter
 from copy import deepcopy
@@ -39,7 +39,6 @@ def conditioned_style(building, settings, index, reference_area=None):
              choose_style(building, settings['residential_materials'], index))
     style.update(deepcopy(profile.get('default', {})))
     matched = []
-    # Apply source and tag constraints after neighborhood style defaults.
     for scope, rules in [('area', profile.get('rules', [])),
                          ('source', selection.get('rules', []) if selection else [])]:
         for rule in rules:
@@ -62,7 +61,6 @@ def conditioned_style(building, settings, index, reference_area=None):
     style.update(floors=floors, floor_count_source=floor_source,
         inferred_storey_height_m=storey, nominal_height_m=building['nominal_height_m'],
         source_height_retained=True, condition_rules=matched)
-    # Reconsider inherited building-height estimates using source silhouettes.
     style['source_height_retained_semantics'] = 'Retain the input height geometry and its source attribution during appearance generation.'
     style['height_provenance'] = deepcopy(building.get('height_provenance', {
         'description': building.get('height_source', 'Unrecorded input height source'),
@@ -116,8 +114,6 @@ def main():
         if b['id'] in excluded:
             plan['retained_buildings'].append(dict(id=b['id'], reason='Explicit retained source/native building identity'))
             continue
-        # Passage solids already encode collision headroom and upper masses.
-        # Their openings must also survive later facade/detail construction.
         retain_solid = (b.get('passage_parent_id') or b['tags'].get('building') in ('roof', 'carport', 'grandstand', 'greenhouse')
                         or b['base_z_m']>b.get('entrance_z_m',b['base_z_m']))
         if retain_solid:
@@ -144,7 +140,6 @@ def main():
         if families is None:
             families = (settings['area_materials'].get(reference.get('style_family',''), settings['commercial_materials'])
                         if style['kind'] == 'commercial' else settings['residential_materials'])
-        # Keep the selected building heights during detail generation.
         style['nominal_height_m'] = b['nominal_height_m']
         style['family'] = str(rng.choice(families))
         style['source_height_retained'] = True

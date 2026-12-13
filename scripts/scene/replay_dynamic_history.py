@@ -35,7 +35,6 @@ def receive(stream, tick):
 
 
 def replay_asset_pose(box_pose, bounding_box, asset):
-    """Update a selected rigid asset from the current source box pose."""
     target = actor_pose(box_pose, bounding_box)
     rendered_box = box_pose
     if 'source_anchor_local_xyz_m' in asset:
@@ -61,13 +60,11 @@ def replay(args):
     appearance=json.loads(args.actor_appearance.read_text())['tracks'] if getattr(args,'actor_appearance',None) else {}
     if getattr(args,'conditions',None):
         from map_generation.native_conditions import selected_appearance
-        # Apply supplied graph-selection fields over observed tracks.
         for track, selected in selected_appearance(json.loads(args.conditions.read_text())).items():
             appearance[track] = dict(appearance.get(track, {}), **selected)
-    surface=None
-    if getattr(args,'asset_surface',None):
-        from scripts.scene.replay_asset_fit import Surface
-        surface=Surface(args.asset_surface)
+    from scripts.scene.replay_asset_fit import Surface,contact_summary,surface_directory
+    surface_root = surface_directory(args.scene,getattr(args,'asset_surface',None))
+    surface = Surface(surface_root) if surface_root else None
     times = [f['timestamp_ns'] for f in frames]
     if any(t > f['timestamp_ns'] or f['timestamp_ns'] > history['anchor_timestamp_ns']
            for f in frames for a in f['actors'] for t in a['motion_source_timestamps_ns']):
@@ -81,7 +78,6 @@ def replay(args):
     args.output.mkdir(parents=True, exist_ok=True)
     calibration_time=history.get('calibration_timestamp_ns',history['anchor_timestamp_ns'])
     calibration_frame=next(f for f in history['frames'] if f['timestamp_ns']==calibration_time)
-    # Verify calibration with an in-window pose containing source-lane landmarks.
     metadata, _, remap, _ = prepare(scene, args.log_dir,
                                   args.output/'anchor_calibration', calibration_time,
                                   camera_name=history.get('camera', 'ring_front_center'))
@@ -146,7 +142,7 @@ def replay(args):
                         pool.pop(track).destroy()
                 newcomers = [a for track,a in source.items() if track not in pool]
                 actors, records, omissions = spawn_snapshot(world, {'actors':newcomers}, front_only=False,
-                                                           replay_assets=replay_assets)
+                                                           replay_assets=replay_assets,support_surface=surface)
                 for actor, record in zip(actors, records):
                     pool[record['track_uuid']]=actor
                     record['first_history_index']=index
@@ -163,7 +159,7 @@ def replay(args):
                     selected_asset = replay_assets.get(track)
                     if selected_asset:
                         target_pose, target_box = replay_asset_pose(row['carla_box_pose'], actor.bounding_box, selected_asset)
-                    elif surface and actor.type_id.startswith('vehicle.') and row['category'] in ('REGULAR_VEHICLE','LARGE_VEHICLE','BOX_TRUCK','BUS','SCHOOL_BUS'):
+                    elif surface and actor.type_id.startswith('vehicle.') and row['category'] in (*DIMENSION_MATCHED_CATEGORIES,'BUS','SCHOOL_BUS'):
                         target_pose,target_box,fitted=surface.fit(row,actor)
                     else:target_pose=actor_pose(row['carla_box_pose'],actor.bounding_box)
                     actor.set_transform(target_pose)
@@ -180,13 +176,11 @@ def replay(args):
                         if 'source_anchor_local_xyz_m' in selected_asset:
                             active_records[-1]['source_anchor_local_xyz_m'] = selected_asset['source_anchor_local_xyz_m']
                 signal_selection = signal_replay.apply(frame['timestamp_ns']) if signal_replay else None
-                # Warm the first pose once; subsequent source frames advance by
-                # exactly one world tick, with no per-image warmup or camera reset.
                 for _ in range(args.warmup_frames+1 if index == 0 else 1):
                     tick=world.tick()
                     rgb=receive(streams['rgb'],tick)
                     semantic=receive(streams['semantic'],tick)
-                placement_records(list(pool.values()),active_records)
+                placement_records(list(pool.values()),active_records,surface)
                 raw=np.frombuffer(rgb.raw_data,dtype=np.uint8).reshape(rgb.height,rgb.width,4)
                 image=cv2.remap(raw[:,:,:3],*remap,interpolation=cv2.INTER_LINEAR)
                 raw_sem=np.frombuffer(semantic.raw_data,dtype=np.uint8).reshape(semantic.height,semantic.width,4)
@@ -222,7 +216,7 @@ def replay(args):
             'skipped':skipped,'spawn_records':provenance,
             'max_box_center_error_m':max(a['box_center_error_m'] for c in captures for a in c['actors']),
             'max_box_rotation_error':max(a['box_rotation_matrix_max_abs_error'] for c in captures for a in c['actors']),
-            'asset_surface_file':str(args.asset_surface) if surface else None,
+            'asset_surface_file':str(surface_root) if surface else None,
             'replay_assets_file':str(args.replay_assets) if getattr(args, 'replay_assets', None) else None,
             'actor_appearance_file':str(args.actor_appearance) if getattr(args,'actor_appearance',None) else None,
             'graph_conditions_file':str(args.conditions) if getattr(args,'conditions',None) else None,
@@ -235,11 +229,11 @@ def replay(args):
             'checks':{'synchronized_rgb_semantics':all(c['world_frame']==c['rgb_frame']==c['semantic_frame'] for c in captures),
                 'contiguous_world_frames':all(b['world_frame']==a['world_frame']+1 for a,b in zip(captures,captures[1:])),
                 'source_observations_not_from_future':all(t<=c['source_timestamp_ns'] for c in captures for a in c['actors'] for t in a['motion_source_timestamps_ns'])},
-            'limitations':['No policy or prediction; camera/actors follow causal recorded history with physics disabled.',
-                'Asset dimensions, articulation and surface contact remain different from source boxes.',
-                'Native light states are recorded but not matched to historical AV2 states.',
-                'All class-supported observed objects are placed; skipped categories remain explicit.',
-                'Source velocities are past estimates; CARLA kinematic actor velocity is not a recovered dynamic state.']}
+            'limitations':['The camera and actors follow recorded history with physics disabled.',
+                'Asset size, articulation, and ground contact can differ from the observed boxes.',
+                'Recorded CARLA signal phases may differ from AV2.',
+                'Replay includes all supported objects and lists skipped categories.',
+                'Velocity estimates use past observations. Kinematic replay sets actor poses directly.']}
         if replay_assets:
             report['selected_replay_assets'] = {
                 'requested_object_frames':sum(len(c['requested_replay_asset_tracks']) for c in captures),
@@ -257,14 +251,14 @@ def replay(args):
                 uncovered_frames=len(captures)-len(selected),
                 matched_frames=sum(bool(c['source_signal_check']['matched']) for c in selected))
             report['checks']['source_signal_constraints'] = all(c['source_signal_check']['matched'] for c in selected)
-            report['limitations'][2] = 'Selected source-light intervals distinguish directly reviewed frames from inferred holds. Uncovered lights and historical transition timing remain unverified.'
-        # Check translation and rotation with separate calibration tolerances.
+            report['limitations'][2] = 'Signal intervals distinguish reviewed frames from inferred holds. Other signals and transition times remain unknown.'
         report['camera_matrix_tolerance']=metadata['geometry_checks']['translation_tolerance_m']
         if surface:
-            fits=[a['asset_surface_fit'] for c in captures for a in c['actors'] if a['asset_surface_fit'] and a['asset_surface_fit']['applied']]
-            gaps=[abs(g) for f in fits for g in f['support_gaps_m'] if np.isfinite(g)]
-            report['asset_contact_summary']={'fitted_object_frames':len(fits),'abs_support_gap_m_quantiles':np.quantile(gaps,[.5,.95,1]).tolist(),
-                'source_z_adjustment_abs_m_quantiles':np.quantile([abs(f['source_center_delta_z_m']) for f in fits],[.5,.95,1]).tolist()}
+            contact = contact_summary((a['track_uuid'],a['asset_surface_fit']) for c in captures for a in c['actors'])
+            report['asset_contact_summary'] = contact
+            report['checks']['mapped_vehicle_support'] = not contact['missing_support_by_track']
+            report['checks']['native_wheel_contacts'] = not (contact['penetrating_wheels_by_track']
+                                                             or contact['missing_native_wheels_by_track'])
             report['limitations'].append('Vehicle render height/tilt adapts to the native surface and selected asset. Source z/rotation errors are retained; target-placement success is not source-geometry fidelity.')
         report['checks'].update(box_centers=report['max_target_box_center_error_m']<.001,
             box_rotations=report['max_target_box_rotation_error']<1e-5,

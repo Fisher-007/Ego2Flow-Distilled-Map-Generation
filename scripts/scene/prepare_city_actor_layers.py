@@ -9,7 +9,6 @@ from collections import Counter
 
 
 def group_area_views(views):
-    """Recover each declared Area from the canopy cache's per-log view list."""
     areas = {}
     for view in views:
         area = view.get('area_id') or view['id'].split('_ring_')[0]
@@ -18,7 +17,6 @@ def group_area_views(views):
 
 
 def select_actor_anchor(area, log_id, views, aligned_review=None, review_path=None):
-    """Use an explicit paired-view selection, retaining the original epoch."""
     original=next(v for v in views if v['camera']=='ring_front_center')
     view=dict(original)
     alignment=None
@@ -53,8 +51,6 @@ def main():
     for path in sorted(a.canopy_root.glob('*/extracted/evidence.json')):
         evidence=json.loads(path.read_text());log=Path(evidence['log'])
         crop=json.loads(Path(evidence['scene']).read_text())
-        # Crop source lanes were extracted with the reviewed log registration.
-        # Refresh all nongeometry source control/road context from current city.
         crop.update(roads=scene['roads'],controls=scene['controls'])
         crop['actor_layer_source_scene']=str(a.scene)
         for area, views in group_area_views(evidence['views']).items():
@@ -85,7 +81,8 @@ def main():
     for row in records:counts.update(row.get('counts',{}))
     report=dict(areas=records,configured_areas=len(jobs),completed_areas=sum(r['exit_code']==0 for r in records),
         all_track_role_counts=dict(counts),source_scene=str(a.scene),
-        scope='Offline measured role proposals, not parking truth. Optional stationary actors remain removable. Moving and unresolved vehicles remain replaceable runtime participants. Native blueprint, support, color and traffic-control association review are separate.',
+        scope='Candidate actor roles from source observations. Keep background vehicles removable and moving or unresolved '
+              'actors dynamic. Check placement, color, and control associations in CARLA.',
         source_epoch_policy='One Area/log at a time for observed replay. Do not merge simultaneous actor snapshots from different source epochs.',
         native_support_review_required=True)
     (a.output/'review.json').write_text(json.dumps(report,indent=2)+'\n')

@@ -1,4 +1,4 @@
-"""Restore selected clipped source ports and prepare inferred connector candidates."""
+"""Restore clipped road endpoints and propose connecting paths."""
 import argparse,json
 from copy import deepcopy
 from pathlib import Path

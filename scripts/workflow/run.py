@@ -1,4 +1,4 @@
-"""Execute the city workflow with mailbox or HTTP Agent transport."""
+"""Run or resume the map construction workflow."""
 import argparse
 from contextlib import ExitStack
 import fcntl

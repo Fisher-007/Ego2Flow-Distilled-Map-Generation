@@ -20,12 +20,6 @@ def residual_summary(values):
 
 
 class Terrain:
-    """Query a DEM in local meters, returning NaN for unavailable heights.
-
-    ``bounds`` is local [xmin, ymin, xmax, ymax]. The input GeoTIFF has a
-    same-stem JSON containing ``extent_utm_xy``, ``epsg`` and source metadata.
-    """
-
     def __init__(self, scene, config, data_root, bounds=None, spacing=None):
         self.frame = LocalFrame(config["city"], config["coordinates"]["origin_city_xyz"])
         coarse = config["coarse"]
@@ -37,8 +31,6 @@ class Terrain:
         self.metadata = json.loads(path.with_suffix(".json").read_text())
         if self.metadata["epsg"] != self.frame.epsg:
             raise ValueError("DEM must use the configured UTM CRS")
-        # GDAL recognizes sparse TIFF tile masks; Pillow can interpret a zero
-        # tile offset as TIFF-header floats rather than unavailable elevation.
         with rasterio.open(path) as dataset:
             raster = dataset.read(1, masked=True).filled(np.nan).astype(float)
         self.allow_exterior_nodata = coarse.get("allow_missing_terrain_outside_map", False)
@@ -71,17 +63,14 @@ class Terrain:
     def _dem_at(self, xy):
         xy = np.asarray(xy, dtype=float)
         flat = xy.reshape(-1, 2)
-        # Allow coordinate-conversion roundoff at the DEM boundary.
         tolerance = 1e-6
         inside = ((flat >= self.extent[:2]-tolerance) & (flat <= self.extent[2:]+tolerance)).all(axis=1)
-        # Clamp pixel-center interpolation to the raster's half-pixel border.
         clipped = np.clip(flat, self.centers[:2], self.centers[2:])
         z = self.interpolate(clipped[:, ::-1])
         z[~inside] = np.nan
         return z.reshape(xy.shape[:-1])
 
     def height_at(self, xy):
-        """Return local z with the same leading shape as an (..., 2) XY input."""
         return self._dem_at(xy) + self.offset
 
     def to_mesh(self):
@@ -97,7 +86,6 @@ class Terrain:
         if not valid.all() and (not self.allow_exterior_nodata or np.any(~valid & protected)):
             raise ValueError(f"DEM misses {np.count_nonzero(~valid)} terrain vertices; "
                              "extend source coverage within the declared map")
-        # Omit triangles where DEM coverage is unavailable.
         idx = np.arange(len(xy)).reshape(xx.shape)
         a, b, c, d = idx[:-1, :-1].ravel(), idx[:-1, 1:].ravel(), idx[1:, 1:].ravel(), idx[1:, :-1].ravel()
         faces = np.vstack([np.column_stack([a, b, c]), np.column_stack([a, c, d])])

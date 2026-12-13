@@ -30,8 +30,6 @@ def main():
         if not selected:
             evidence['canopy_candidates']=[];save(folder/'evidence.json',evidence)
             area_records.append(dict(area=record['area'],selected=0,refined=0));continue
-        # Restrict CHM/peak search to image-qualified neighborhoods, retaining
-        # observed local coordinates and ground estimates after registration.
         anchors=np.array([r['position_enu_m'][:2] for r in selected])
         near=cKDTree(anchors).query(xyz[:,:2])[0]<7.
         keep=near&(height>3)&(height<28)&~shapely.contains(buildings,shapely.points(xyz[:,:2]))
@@ -84,7 +82,6 @@ def main():
         save(folder/'evidence.json',evidence);all_rows.extend(rows)
         area_records.append(dict(area=record['area'],selected=len(selected),refined=len(rows),evidence=str(folder/'evidence.json')))
         print(area_records[-1],flush=True)
-    # Prefer bare or dormant observations for repeated views of the same crown.
     def bare(row):return any(t in row['source_finding'].lower() for t in ('bare','dormant'))
     consolidated=[]
     for row in sorted(all_rows,key=lambda r:(not bare(r),-r['support_points'])):
@@ -96,7 +93,8 @@ def main():
         areas=area_records,selected_source_candidates=sum(len(r['candidates'])for r in selection['records']),
         refined_per_log_candidates=len(all_rows),consolidated_candidates=len(consolidated),rejections=rejected,
         source_epoch_policy=selection.get('source_epoch_policy'),
-        scope='Only visually qualified tree neighborhoods. Species, unseen crown geometry and precise stems are not source facts. Native collision, support, visibility and actual seasonal assets still require review.',
+        scope='Tree placement estimated from visible crowns. Check species, hidden geometry, collision, support, and '
+              'seasonal appearance in CARLA.',
         method_reference='https://r-lidar.github.io/lidRbook/itd.html')
     save(a.output/'evidence.json',report)
     print({k:v for k,v in report.items() if k not in ('canopy_candidates','areas','rejections')},flush=True)

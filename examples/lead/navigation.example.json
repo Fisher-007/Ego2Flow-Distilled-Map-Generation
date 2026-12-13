@@ -1,0 +1,7 @@
+{
+  "route_planner_min_distance": 5.0,
+  "route_planner_max_distance": 50,
+  "sensor_agent_skip_distant_target_point": true,
+  "sensor_agent_skip_distant_target_point_threshold": 50,
+  "sensor_agent_pop_distance_adaptive": true
+}

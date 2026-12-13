@@ -72,7 +72,6 @@ def prepare(scene, seam_id, cfg):
                   if p.geom_type == "LineString" and p.length > minimum_length]
         if not pieces:
             continue
-        # The adapter retains the longest connected in-FOV portion per source lane.
         clipped = max(pieces, key=lambda p: p.length)
         points.append(resample_polyline(np.asarray(clipped.coords), num_points=20))
         context.append({"id": lane["id"], "source": lane["source"], "source_lane_id": lane.get("source_lane_id"),
@@ -114,7 +113,6 @@ def encoder_data(prepared, cfg):
     d["lane"].partition_mask = torch.ones(count).bool()
     d["lane"].ids = torch.arange(count)
     d["lane", "to", "lane"].edge_index = get_edge_index_complete_graph(count)
-    # Official training edge(src,dst) uses adjacency[dst,src], not adjacency[src,dst].
     d["lane", "to", "lane"].type = from_numpy(np.eye(6)[prepared["relations"].T.reshape(-1)])
     d["agent", "to", "agent"].edge_index = get_edge_index_complete_graph(1)
     d["lane", "to", "agent"].edge_index = get_edge_index_bipartite(count, 1)

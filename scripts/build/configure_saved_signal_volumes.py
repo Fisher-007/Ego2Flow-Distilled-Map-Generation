@@ -1,4 +1,4 @@
-"""Configure existing saved CARLA signal boxes without moving source displays."""
+"""Set trigger volumes for saved CARLA traffic lights."""
 import json
 import math
 from pathlib import Path
@@ -52,15 +52,11 @@ def configure(source_map, target_map, conditions_file, output):
         box.set_world_location_and_rotation(
             unreal.Vector(*[100. * v for v in condition['center_carla_m']]),
             unreal.Rotator(pitch=0., yaw=condition['yaw_carla_deg'], roll=0.), False, True)
-        # SetBoxExtent takes unscaled component-space dimensions. Source light
-        # Blueprints may retain a non-unit scale on the trigger component.
         box_scale = vector(box.get_world_transform().scale3d)
         box.set_box_extent(unreal.Vector(*[100. * v / abs(scale)
             for v, scale in zip(condition['extent_m'], box_scale)]), True)
         box.set_collision_enabled(unreal.CollisionEnabled.QUERY_ONLY)
         box.set_editor_property('generate_overlap_events', True)
-        # Preserve actor metadata. Editing an Actor property reruns Blueprint
-        # construction and invalidates cached component objects in UE4.26.
         box = actor.get_components_by_class(unreal.BoxComponent)[0]
         meshes = actor.get_components_by_class(unreal.StaticMeshComponent)
         after = dict(actor=transform(actor.get_actor_transform()),
@@ -72,8 +68,6 @@ def configure(source_map, target_map, conditions_file, output):
         errors = {'actor': transform_error(before['actor'], after['actor'])}
         errors.update({name: transform_error(value, after['displays'][name])
                        for name, value in before['displays'].items()})
-        # Match the existing source-head installer's 2 mm positional precision;
-        # UE component updates need not retain identical float representations.
         if any(e['position_m'] > .002 or e['angle_deg'] > .001 or e['scale'] > 1e-6
                for e in errors.values()):
             Path(output + '.failure.json').write_text(json.dumps(
@@ -87,6 +81,6 @@ def configure(source_map, target_map, conditions_file, output):
         raise RuntimeError('Cannot save configured signal volumes')
     report = dict(source_map=source_map, map=target_map, signals=records,
                   source_displays_and_actor_anchors_unchanged=True,
-                  scope='Saved Blueprint boxes only; new-process and actual control checks are separate.')
+                  scope='Saved Blueprint trigger volumes. Test control behavior after restarting CARLA.')
     Path(output).write_text(json.dumps(report, indent=2) + '\n')
     return report

@@ -1,7 +1,4 @@
-"""Align OpenDRIVE elevation profiles to the selected physical road surface.
-
-Packed lanes share one reference elevation; transverse residuals are reported.
-"""
+"""Align OpenDRIVE elevation profiles to the selected physical road surface."""
 import argparse,json,shutil
 from collections import defaultdict
 from pathlib import Path
@@ -40,8 +37,6 @@ def align(xodr,mapping,samples_file,conditions_file,output):
             floors.append(np.interp(grid,s,z))
             native.append(np.interp(grid,s,[r['native_xyz_m'][2]for r in values]))
         floors=np.asarray(floors)
-        # CARLA uses a common reference Z for packed lanes. The center of their
-        # height range minimizes the largest transverse waypoint residual.
         target=(floors.min(0)+floors.max(0))/2
         old=np.mean(native,axis=0);change=float(abs(target-old).max())
         if change<=threshold:continue
@@ -77,7 +72,7 @@ def align(xodr,mapping,samples_file,conditions_file,output):
         retained_ambiguous_native_roads=len(retained),physical_geometry_modified=False,
         native_XY_topology_permissions_widths_unchanged=True,
         runtime_validation_pending=True,method=__doc__,
-        scope='Native reference-height representation of reviewed physical support. Original source heights remain in source artifacts; no physical road is raised to a competing surface.')
+        scope='Native reference elevations fitted to the selected road surface. Source records retain the original heights.')
     (output/'alignment.json').write_text(json.dumps(report,indent=2)+'\n')
     print(json.dumps({k:v for k,v in report.items()if k not in ['changed_roads','retained_ambiguous_roads','method']}),flush=True)
 

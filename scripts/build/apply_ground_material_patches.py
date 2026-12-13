@@ -1,7 +1,4 @@
-"""Apply reviewed ground material patches to retained native components.
-
-The binding report identifies the ground material to replace.
-"""
+"""Apply ground material changes to native map components."""
 import argparse
 import json
 import os
@@ -21,7 +18,7 @@ def geometry(component):
 
 def configure(map_path, ground_root, source_bindings, output):
     import unreal
-    from scripts.assets.surface_materials import configure_ground
+    from scripts.assets.surface_materials import configure_ground, road_families
     level, lib = unreal.EditorLevelLibrary, unreal.EditorAssetLibrary
     if not level.load_level(map_path):
         raise RuntimeError("Cannot open selected ground appearance map")
@@ -40,11 +37,12 @@ def configure(map_path, ground_root, source_bindings, output):
     folder = prior["materials"]["road"].rsplit("/", 1)[0]
     def texture(key):
         name = key+"_basecolor"
-        path = specs[key].get("native_texture", folder+"/"+name+"."+name)
+        path = specs[key].get("unreal_texture") or specs[key].get("native_texture", folder+"/"+name+"."+name)
         if not lib.does_asset_exist(path):
             raise RuntimeError("Recorded native source texture missing: "+path)
         return path
     specs = prior["source_materials"]
+    road, _ = road_families(specs)
     result = configure_ground(unreal, components[0], map_path.rsplit("/Maps/", 1)[0],
         Path(ground_root), grass_texture=texture("dormant_grass"),
         grass_gain=specs["dormant_grass"].get("native_basecolor_gain", 1.),
@@ -52,8 +50,8 @@ def configure(map_path, ground_root, source_bindings, output):
         concrete_texture=texture("sidewalk_concrete"),
         concrete_gain=specs["sidewalk_concrete"].get("native_basecolor_gain", 1.),
         concrete_period_m=specs["sidewalk_concrete"]["period_m"],
-        asphalt_texture=texture("asphalt"), asphalt_period_m=specs["asphalt"]["period_m"],
-        asphalt_gain=specs["asphalt"].get("native_basecolor_gain", 1.),
+        asphalt_texture=texture(road), asphalt_period_m=specs[road]["period_m"],
+        asphalt_gain=specs[road].get("native_basecolor_gain", 1.),
         asphalt_desaturate=False)
     material = components[0].get_material(0)
     rows = []

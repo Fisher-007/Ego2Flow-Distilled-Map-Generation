@@ -1,4 +1,4 @@
-"""Join consecutive observed lane pieces without changing their source paths."""
+"""Join consecutive segments along an observed lane."""
 from copy import deepcopy
 import numpy as np
 from shapely.geometry import LineString

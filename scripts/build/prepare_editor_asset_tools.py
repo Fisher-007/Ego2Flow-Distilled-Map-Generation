@@ -13,7 +13,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--parallel-actions", type=int, default=4)
     parser.add_argument("--package-only", action="store_true",
-                        help="Build an isolated plugin package; do not change CARLA_ROOT or shared plugins.")
+                        help="Build the editor plugin in a separate directory.")
     args = parser.parse_args()
     source = Path(__file__).resolve().parents[2] / "native/MapBuilderEditorTools"
     if args.package_only:
@@ -32,7 +32,7 @@ def main():
         result = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT)
     report = dict(source=str(source), installed_plugin=str(destination), command=command,
                   returncode=result.returncode,
-                  scope="Editor-only wrapper around the installed engine asset copier. City assets and map state are unchanged by plugin preparation.")
+                  scope="CARLA editor plugin installation and build.")
     (args.output / "preparation.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report), flush=True)
     if result.returncode:
@@ -55,7 +55,7 @@ def prepare_package(source, output):
     report = dict(source=str(source), private_source=str(private_source), package=str(package),
                   command=command, returncode=result.returncode,
                   elapsed_s=time.monotonic() - started,
-                  scope="Isolated editor software package. No CARLA project, shared plugin, city asset or map state is changed.")
+                  scope="Unreal editor plugin package for reuse across projects.")
     (output / "preparation.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report), flush=True)
     if result.returncode:

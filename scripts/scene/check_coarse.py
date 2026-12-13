@@ -66,6 +66,7 @@ def main():
               "route": {k: v for k, v in route.items() if k != "positions"},
               "building_height_sources": dict(Counter(b["height_source"] for b in scene["buildings"])),
               "building_overlap_area_m2": building_overlap,
+              "corridor_clearance": coarse.get("corridor_clearance", {}),
               "route_centerline_inside_buildings_m": route_building_intersection,
               "route_absolute_grade_p50_p95_max": np.percentile(grades, [50, 95, 100]).tolist(),
               "terrain_alignment": scene["terrain"]["alignment"],
@@ -103,7 +104,7 @@ def main():
     fig.tight_layout()
     fig.savefig(output / "plan.png", dpi=160)
     plt.close(fig)
-    print(json.dumps(report, indent=2))
+    print(json.dumps({k: v for k, v in report.items() if k != 'corridor_clearance'}, indent=2))
     if not report["passed"]:
         raise SystemExit("Coarse geometry check failed")
 

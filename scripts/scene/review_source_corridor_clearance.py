@@ -6,6 +6,7 @@ from pyproj import Transformer
 from shapely.geometry import Point,LineString,Polygon,box
 from shapely import get_coordinates
 from map_generation.building_passages import BuildingVolumes
+from map_generation.roadside_profiles import lane_edges
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
@@ -57,14 +58,15 @@ def review(scene,osm,way_ids,output,step_m=2.,reach_m=15.):
             ax.plot(q[:,0],q[:,1],color='black',lw=1.8,label='OSM source way')
             for lane in selected:
                 p=np.asarray(lane['centerline']);ax.plot(p[:,0],p[:,1],color='#1769aa',lw=1)
-                poly=LineString(p[:,:2]).buffer(lane['width_m']/2,cap_style='flat')
+                left, right = lane_edges(lane)
+                poly = Polygon(np.vstack((left, right[::-1]))[:, :2])
                 if poly.geom_type=='Polygon':ax.fill(*poly.exterior.xy,color='#1769aa',alpha=.12)
             for x in row['stations'][::max(1,len(row['stations'])//12)]:
                 ax.text(*x['xyz'][:2],'/'.join('open'if v is None else f'{v:.1f}'for v in [x['left_m'],x['right_m']]),fontsize=6)
-            ax.set_xlim(lo[0],hi[0]);ax.set_ylim(lo[1],hi[1]);ax.set_aspect('equal');ax.grid(alpha=.2);ax.set_title('OSM '+row['osm_way_id']+' | source centre vs default lane footprints')
+            ax.set_xlim(lo[0],hi[0]);ax.set_ylim(lo[1],hi[1]);ax.set_aspect('equal');ax.grid(alpha=.2);ax.set_title('OSM '+row['osm_way_id']+' | source centre and lane footprints')
         for ax in list(axes.flat)[len(plots[start:start+4]):]:ax.axis('off')
         fig.tight_layout();fig.savefig(output/f'corridors_{start//4:02d}.png',dpi=130);plt.close(fig)
-    report=dict(records=records,station_step_m=step_m,ray_reach_m=reach_m,scope='Source-way normal-ray free space in the recorded UTM frame and current height-qualified building volumes. Does not decide permissions, modify widths, move source geometry or accept generated roads. Open rays are not measured corridor edges.')
+    report=dict(records=records,station_step_m=step_m,ray_reach_m=reach_m,scope='Free space along normals to the source way in UTM coordinates, using buildings at the selected height. Open rays provide lower bounds.')
     (output/'review.json').write_text(json.dumps(report,indent=2)+'\n');return report
 
 

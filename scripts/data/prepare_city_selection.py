@@ -93,7 +93,7 @@ def prepare(selection, catalog, candidates, data_root, output):
         "landmarks": [],
         "coordinate_check_route": {
             "id": "av2_coordinate_probe", "lane_ids": [main_lane],
-            "scope": "One measured vehicle lane for frame validation only; not a driving route."
+            "scope": "Measured lane for coordinate registration."
         },
         "coarse": {
             "buffer_m": 150, "default_lane_width_m": 3.2,
@@ -124,7 +124,7 @@ def prepare(selection, catalog, candidates, data_root, output):
         },
         "development_context": {"source_recordings": len(primary_logs), "selection": intent["selection_rationale"]},
         "areas": areas,
-        "scope": "All roads inside the declared rectangle, including the unobserved connecting roads; selected Areas do not clip the full map.",
+        "scope": "All roads in the configured region, including unobserved connections between selected areas.",
         "reference_state": {"kind": "per_area_recorded_joint_state", "source": str(selection.resolve()),
                             "note": "Each Area retains its own log/timestamp; these are not one simultaneous citywide observation."},
     }

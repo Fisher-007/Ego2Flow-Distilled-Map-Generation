@@ -8,7 +8,6 @@ from scripts.scene.constrain_access_group import project
 
 
 def projection_inputs(condition):
-    """Collect geometric projection dependencies and application identity."""
     keys=set(condition['generated_path_ids'])
     keys.update(row['neighbor_id']for row in condition['boundaries']if row['fixed'])
     return dict(physical_clearance=condition.get('physical_clearance'),bbox=condition['region']['bbox_local_xy'],
@@ -18,7 +17,6 @@ def projection_inputs(condition):
 
 
 def reuse_projection(path,previous):
-    """Reuse measured outcomes only for identical source and raw path inputs."""
     path=Path(path);previous=Path(previous)
     if not(previous/'steering/review.json').exists():return None
     condition=json.loads(path.read_text());old=json.loads((previous/'condition.json').read_text())

@@ -26,7 +26,6 @@ def configure_in_editor(output, map_asset=MAP):
     asset_root = map_asset.rsplit("/", 1)[0]
     target_meshes = {asset_root + "/map_assets_" + name + ".map_assets_" + name
                      for name in ("road", "terrain", "road_edge")}
-    # A semantic setup may already have copied and rebound these same meshes.
     package = "/Game/MAP" + name
     target_meshes.update(package + "/Static/" + category + "/" + name + "/map_assets_" + kind + ".map_assets_" + kind
                          for kind, category in (("road", "Road"), ("terrain", "Terrain"), ("road_edge", "Terrain")))
@@ -46,7 +45,7 @@ def configure_in_editor(output, map_asset=MAP):
             return [value.r, value.g, value.b, value.a]
         if isinstance(value, unreal.Object):
             return value.get_path_name()
-        return str(value)  # Enum names, not temporary struct representations.
+        return str(value)
 
     def snapshot():
         result = {"actors": {}, "mesh_components": {}, "lights": {},
@@ -85,11 +84,9 @@ def configure_in_editor(output, map_asset=MAP):
                     re.fullmatch(r'map_assets_(?:road|terrain|road_edge)(?:_\d+)?', path.rsplit('.', 1)[-1]))
     targets = {key: item for key, item in before["mesh_components"].items() if selected_mesh(item['mesh'])}
     names = [item["mesh"].rsplit(".", 1)[-1] for item in targets.values()]
-    # Configure the exported road, terrain, and closure components.
     if not any(re.fullmatch(r'map_assets_road(?:_\d+)?', n) for n in names) or len(names) != len(set(names)):
         raise RuntimeError("Expected exported road surfaces with one component per asset")
     for key in targets:
-        # Set distance-field occluder membership through the public EditAnywhere property.
         components[key].set_editor_property("bAffectDistanceFieldLighting", False)
     after, _ = snapshot()
     expected = copy.deepcopy(before)
@@ -106,9 +103,9 @@ def configure_in_editor(output, map_asset=MAP):
         "other_mesh_component_count": len(after["mesh_components"]) - len(targets),
         "before": before, "after": after,
         "assumption": "Open thin ground sheets are excluded as volumetric distance-field occluders; geometry and collision stay intact",
-        "scope": "NullRHI verifies component settings and that global DFAO is unchanged; Epic rendering separately checks appearance. This operation leaves building component flags intact; their mesh distance fields depend on the asset build settings. Ground sheets cease casting distance-field shadows, while CastShadow remains unchanged.",
+        "scope": "NullRHI checks component settings. Ground sheets stop casting distance-field shadows while global DFAO, "
+                 "CastShadow, and building flags retain their settings. Check the result at Epic quality.",
     }
-    # Save diagnostics before validation and map saving.
     Path(output).write_text(json.dumps(report, indent=2) + "\n")
     if not all(checks.values()):
         raise RuntimeError("Unexpected map settings change; inspect before/after in " + str(output))

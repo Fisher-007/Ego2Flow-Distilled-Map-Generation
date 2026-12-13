@@ -1,4 +1,4 @@
-"""Apply explicit Agent crown ownership/placement conditions without source edits."""
+"""Place tree crowns according to the traffic graph."""
 import argparse
 from copy import deepcopy
 import json

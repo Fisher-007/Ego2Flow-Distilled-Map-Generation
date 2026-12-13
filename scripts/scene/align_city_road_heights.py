@@ -1,8 +1,4 @@
-"""Fit coarse road elevations to AV2 along the connected road graph.
-
-The bare-earth DEM supplies unobserved road profiles. Measured AV2 elevations
-anchor matching road stations; graph endpoints enforce continuous road joins.
-"""
+"""Fit coarse road elevations to AV2 along the connected road graph."""
 import argparse
 import json
 from pathlib import Path
@@ -15,11 +11,6 @@ from map_generation.fusion import station_xyz
 
 
 def share_carriageway_profiles(lanes):
-    """Use one inferred longitudinal residual for each directed source edge.
-
-    Source XY polylines are retained exactly as piecewise-linear geometry.
-    Original stations are included in the common normalized station set.
-    """
     from collections import defaultdict
     groups=defaultdict(list)
     for i,lane in enumerate(lanes):
@@ -102,8 +93,6 @@ def align(scene, additional_anchors=(), carriageway_weight=0., lateral_sample_st
             equation([(a,1-u),(b,u)],target,20.)
             anchors.append(dict(fine_lane_id=fine['id'],coarse_lane_id=lanes[i]['id'],station_m=station,
                 before_z_m=float(z),target_z_m=float(point[2]),variables=[int(a),int(b)],fraction=float(u),profile_z_m=float(profile)))
-    # Reviewed road correspondence can supply observed heights where a narrow
-    # centerline-distance match misses the same physical road.
     for observation in additional_anchors:
         i=lookup[observation['coarse_lane_id']];station=observation['station_m']
         if not 0<=station<=shapes[i].length+1e-6:
@@ -126,8 +115,6 @@ def align(scene, additional_anchors=(), carriageway_weight=0., lateral_sample_st
             for i, j in zip(indices, indices[1:]):
                 if shapes[i].length < .1 or shapes[j].length < .1:
                     continue
-                # Same SUMO edge identifies one directed source carriageway.
-                # Its transverse level is inferred; AV2 itself stays untouched.
                 count=max(3, int(max(shapes[i].length,shapes[j].length)/lateral_sample_step)+1)
                 for u in np.linspace(0,1,count):
                     zs=[float(station_xyz(lanes[k]['centerline'],u*shapes[k].length)[2]) for k in (i,j)]
@@ -172,7 +159,8 @@ def align(scene, additional_anchors=(), carriageway_weight=0., lateral_sample_st
         report['carriageway_coupling']=dict(weight=carriageway_weight,sample_step_m=lateral_sample_step,
             observations=len(lateral),before=stats([x['before_delta_m']for x in lateral]),
             after=stats([x['after_delta_m']for x in lateral]),
-            scope='Same directed source edge only; inferred level transverse profile. Retain AV2 observations, source XY, topology, permissions and separate source edge/level identities.',
+            scope='Level cross section estimated for each directed edge, preserving AV2 observations, lane permissions, '
+                  'and elevation layers.',
             worst=sorted(lateral,key=lambda x:abs(x['after_delta_m']),reverse=True)[:30])
     scene['coarse_map']['height_alignment']={k:v for k,v in report.items() if k!='anchor_observations'}
     return report
@@ -192,7 +180,6 @@ def main():
         scene['lanes']=fine['lanes'];del fine
     additional=json.loads(a.additional_anchors.read_text())['anchor_observations'] if a.additional_anchors else []
     report=align(scene,additional,a.carriageway_weight,a.lateral_sample_step,a.shared_carriageway_profile);a.output.mkdir(parents=True,exist_ok=True)
-    # A fresh fusion will apply these elevations to all retained source pieces.
     scene.pop('fusion_map',None)
     with (a.output/'scene.json').open('w') as stream:json.dump(scene,stream,separators=(',',':'),allow_nan=False)
     (a.output/'height_review.json').write_text(json.dumps(report,indent=2)+'\n');print({k:v for k,v in report.items() if k not in ('anchor_observations','method','scope')})

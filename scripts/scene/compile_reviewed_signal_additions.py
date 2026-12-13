@@ -1,4 +1,4 @@
-"""Compile explicit graph control relations without replacing existing controls."""
+"""Add traffic controls specified by the graph."""
 import argparse
 from copy import deepcopy
 import json
@@ -105,7 +105,7 @@ def compile_additions(scene, metadata, xodr, bindings, conditions, output):
     (output / 'roads.xodr').write_text(xml_text)
     (output / 'signal_bindings.json').write_text(json.dumps(result, indent=2) + '\n')
     receipt = dict(added_controls=additions, validation=result['validation'],
-                   scope='Only graph-confirmed missing native controls; existing roads, controls and phases preserved.')
+                   scope='Missing graph controls added to the existing road network and signal programs.')
     (output / 'construction_receipt.json').write_text(json.dumps(receipt, indent=2) + '\n')
     return receipt
 

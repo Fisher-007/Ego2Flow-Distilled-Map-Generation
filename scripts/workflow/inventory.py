@@ -1,9 +1,4 @@
-"""List registered tools and inspect their CLI declarations from source.
-
-Static inspection works without runtime dependencies. Dynamic parsers expose
-their complete interface through the tool's --help command.
-"""
-
+"""List construction tools and their command-line arguments."""
 import argparse
 import ast
 import json
@@ -24,7 +19,6 @@ def static_value(node, bindings):
 
 
 def cli_declarations(path):
-    """Expand literal argparse loops; leave dynamic values as source expressions."""
     tree = ast.parse(path.read_text(), filename=str(path))
     rows = []
 

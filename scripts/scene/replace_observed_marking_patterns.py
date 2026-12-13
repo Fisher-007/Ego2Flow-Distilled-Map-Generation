@@ -39,8 +39,6 @@ def main():
         if selected:chosen.append(row['id'])
     domains={}
     for color,parts in target.items():
-        # Retained nonselected paint can cross the selected stroke. Its original
-        # footprint stays even when the selected pattern leaves a new gap there.
         domain=shapely.union_all(parts)
         other=shapely.union_all(others.get(color,[]))
         domains[color]=shapely.difference(domain,other)
@@ -50,7 +48,6 @@ def main():
         color=before['color'];domain=domains.get(color)
         after=next((m for m in new['meshes']if m['color']==color),None)
         if domain is None or after is None:continue
-        # Reproduce the actual installed Blender float32 whole-triangle cells.
         v=np.asarray(before['vertices'],np.float32);f=np.asarray(before['faces'],int);tri=v[f]
         cells=np.floor(tri[:,:,:2].mean(1)/tiles['tile_size_m']).astype(int)
         unique,group=np.unique(cells,axis=0,return_inverse=True)
@@ -73,7 +70,6 @@ def main():
             if assigned[additions].any():raise ValueError('Multiple original chunks in replacement cell require explicit repartition')
             assigned|=additions
             intersects=shapely.intersects(shapely.polygons(actual[:,:,:2]),domain)
-            # Normalize winding on selected faces before clipping.
             affected=actual[intersects]
             if len(affected):
                 piece=clip_outside(dict(vertices=affected.reshape(-1,3).tolist(),faces=np.arange(affected.size//3).reshape(-1,3).tolist()),domain)
@@ -92,7 +88,7 @@ def main():
         explicitly_retired_boundary_ids=sorted(explicitly_retired),
         selected_cells=selection,retired_native_meshes=[r['mesh']for r in retired],all_unselected_native_assets_retained=True,
         method='Remove only selected old paint footprints excluding any unchanged crossing paint; clip retained triangles on original planes; replace complete affected native cells with retained plus revised paint.',
-        scope='Paint-only topology and display change. Road source geometry, navigation, collision, unrelated paint and other native asset cells retained. Native image/reopen validation remains required.')
+        scope='Updated paint patterns on the original road and collision meshes. Check camera views after reload.')
     (a.output/'markings.json').write_bytes(orjson.dumps(dict(frame=new.get('frame','SceneIR ENU metres'),meshes=meshes,report=report)))
     (a.output/'selection.json').write_text(json.dumps(report,indent=2)+'\n')
     (a.output/'previous_native_subset.json').write_text(json.dumps(dict(paint=retired),indent=2)+'\n')

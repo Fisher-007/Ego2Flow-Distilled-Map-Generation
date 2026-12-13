@@ -1,0 +1,5 @@
+{
+  "roads_directory": "/path/to/current/roads/export",
+  "arrival_times_s": [10, 30, 50, 70, 90, 110],
+  "vehicle_blueprint": "vehicle.lincoln.mkz_2020"
+}

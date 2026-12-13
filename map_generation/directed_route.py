@@ -22,7 +22,6 @@ def coalesce_directed_indices(points_enu, road_ids, conditions):
         skipped = []
         maximum_retrace = 0.
         anchor_side = condition.get("anchor_side", "upstream")
-        # For overlapping route tails, preserve the selected upstream or downstream handoff.
         direction = -1 if anchor_side == "downstream" else 1
         for block in blocks:
             if len(block) < 3:
@@ -53,4 +52,4 @@ def coalesce_directed_indices(points_enu, road_ids, conditions):
     indices = [i for i in range(len(points)) if i not in removed]
     return indices, dict(original_targets=len(points), controller_targets=len(indices),
                          conditions=reviews, original_route_and_control_references_retained=True,
-                         scope="Explicit source-qualified controller targets only; native geometry and graph remain unchanged.")
+                         scope="Controller targets derived from the source route.")

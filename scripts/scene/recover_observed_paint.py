@@ -1,10 +1,4 @@
-"""Recover graph-selected pavement symbols from calibrated source imagery.
-
-The agent supplies a reviewed image polygon and its existing road-surface IDs.
-OpenCV separates visible light paint inside that polygon. Trimesh intersects
-the calibrated image rays with the selected road triangles; the existing paint
-builder drapes the recovered contours, including stencil holes, onto those roads.
-"""
+"""Recover graph-selected pavement symbols from calibrated source imagery."""
 import argparse
 import json
 from pathlib import Path
@@ -58,14 +52,10 @@ def recover(camera, image, spec, meshes):
     intrinsics = np.asarray(camera['K_av2'])
     support_clip = None
     if spec.get('clip_to_selected_visible_support'):
-        # Retain source pixels whose rays reach the selected paintable surfaces.
         vv, uu = np.nonzero(mask)
         uv = np.c_[uu, vv]
         rays = np.c_[uv, np.ones(len(uv))] @ np.linalg.inv(intrinsics).T @ transform[:3,:3].T
         supported = np.zeros(len(uv), dtype=bool)
-        # A positive camera ray meets a triangle iff its pixel lies in the
-        # continuous projection of that triangle. Clip the camera near plane,
-        # then index the exact projected polygons; final contour hits remain 3D.
         camera_triangles = (triangles-origin) @ transform[:3,:3]
         projected_polygons = []
         for triangle in camera_triangles:
@@ -143,7 +133,7 @@ def recover(camera, image, spec, meshes):
             realized_excess_geometry=shapely.to_geojson(excess),
             triangulation_overlap_area_m2=float(draped_area-realized.area),
             requested_supported_geometry=shapely.to_geojson(paint),
-            scope='Explicit partial recovery records actual source and realization differences; original source pixels and physical triangles are retained.')
+            scope='Partial marking reconstruction with differences from source pixels and pavement triangles recorded.')
         paint=realized
     elif abs(draped_area-paint.area)>max(1e-6,paint.area*1e-5):
         raise ValueError('Source pavement symbol lost area during road projection: '+str(dict(source_area_m2=paint.area,draped_area_m2=draped_area)))
@@ -162,7 +152,7 @@ def recover(camera, image, spec, meshes):
         threshold_gray=None if threshold is None else float(threshold),bright_class_passes=spec.get('bright_class_passes',1),source_contours=len(selected),projected_contour_vertices=sum(ray_counts),
         source_ray_max_reprojection_error_px=float(max(pixel_error)),unclipped_source_area_m2=unclipped_source_area,metric_support_clip=metric_support_clip,paint_area_m2=float(paint.area),draped_area_m2=draped_area,
         surface_ids=[m['id'] for m in meshes],triangles=len(triangles),projection=projection,
-        scope='Recovered source paint geometry on existing surfaces. Exact photometry and occluded paint are unresolved; native visibility follows. Navigation and traffic-control rules are unchanged.')
+        scope='Observed markings projected onto existing surfaces. Check native visibility, color, and occluded sections separately.')
     overlay=image.copy();cv2.polylines(overlay,[region],True,(0,180,255),2)
     overlay[mask>0]=(0,80,255)
     return row,report,mask,overlay

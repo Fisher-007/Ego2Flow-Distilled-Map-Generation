@@ -18,7 +18,7 @@ def plan(scan, report, state, inspection):
         if raw['native']['mesh'] not in active:
             continue
         spec = settings[raw['source_id']]
-        if spec['pattern'] != 'zebra' or 'bar_direction_xy' in spec:
+        if spec['pattern'] != 'zebra' or 'bar_direction_xy' in spec or 'bars' in spec:
             continue
         pts = np.asarray(raw['points'], float)
         a, b = pts[:2, :2], pts[2:, :2]
@@ -35,9 +35,6 @@ def plan(scan, report, state, inspection):
         native_span = bounds[1][2]-bounds[0][2]
         height_policy = 'existing_native_paint_layer'
         if native_span > float(np.ptp(pts[:, 2]))+1.:
-            # Paint spanning an overpass and the road below has no meaningful
-            # midpoint height. The retained source plane selects its layer;
-            # native triangle projection must then establish actual support.
             height_policy = 'source_plane_fallback_for_multilevel_native_paint'
         updated = dict(spec, bar_direction_xy=direction.tolist(),
             axis_method='retained_source_boundary_normal',

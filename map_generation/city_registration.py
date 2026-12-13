@@ -1,4 +1,4 @@
-"""Apply reviewed log frames and infer only missing boundary elevations."""
+"""Align AV2 logs and estimate missing boundary elevations."""
 from copy import deepcopy
 from pathlib import Path
 import numpy as np
@@ -44,9 +44,6 @@ def register_sources(sources, review):
                             distance,indices=tree.query(p[:2],k=min(12,len(known)));support=known[indices]
                             design=np.c_[support[:,:2]-p[:2],np.ones(len(support))]
                             weight=1/np.sqrt(1+distance**2)
-                            # Adjacent boundaries can lie almost on one line.
-                            # A slope prior resolves the unobserved transverse
-                            # direction without moving any measured vertex.
                             prior=np.array([[1.,0.,0.],[0.,1.,0.]])
                             def fit(weights):
                                 return np.linalg.lstsq(np.vstack([design*weights[:,None],prior]),

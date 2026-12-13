@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import shapely
 
-from map_generation.crossing_markings import zebra_paint
+from map_generation.crossing_markings import crossing_paint
 from map_generation.road_markings import RoadSurface
 
 
@@ -24,7 +24,8 @@ def drape(selection, scan, native_roads, previous_report, output):
         raw = source[row['source_id']]
         pts = np.asarray(raw['points'], float)
         pts[:, 2] += row.get('native_vertical_offset_m', 0.)
-        paint = zebra_paint([pts[:2, :2], pts[2:, :2]], row['settings'])
+        settings = row['settings']
+        paint = crossing_paint([pts[:2, :2], pts[2:, :2]], settings)
         ids = tree.query(paint, predicate='intersects')
         if row['settings'].get('support_kind') != 'unchanged_AV2_drivable_terrain_apron':
             ids = ids[~terrain[ids]]
@@ -32,9 +33,6 @@ def drape(selection, scan, native_roads, previous_report, output):
         centers = triangles[ids].mean(axis=1)
         near_plane = np.abs(centers[:, 2]-np.c_[centers[:, :2], np.ones(len(centers))]@plane) < 1.2
         if not near_plane.any() and row.get('native_height_policy') == 'source_plane_fallback_for_multilevel_native_paint':
-            # The midpoint of paint spanning two levels can lie in free space.
-            # Use the observed source plane only when it has native support;
-            # retain an already supported native layer in shifted source frames.
             raw_plane = plane.copy()
             raw_plane[2] -= row.get('native_vertical_offset_m', 0.)
             near_plane = np.abs(centers[:, 2]-np.c_[centers[:, :2], np.ones(len(centers))]@raw_plane) < 1.2
@@ -50,9 +48,6 @@ def drape(selection, scan, native_roads, previous_report, output):
                               faces=np.arange(local.size//3).reshape(-1, 3).tolist())]))
         requested = paint.intersection(surface.footprint)
         lifted, checks = surface.cut_and_drape(requested, row['settings']['normal_offset_m'])
-        # Compare to the already selected collision projection at its recorded
-        # boundary precision. A fixed area ratio can reject a millimetric edge
-        # correction when the earlier approximation sat just above that ratio.
         checks['boundary_area_tolerance_m2'] = paint.length*row.get('road_boundary_resolution_m', .01)
         prior_area = row.get('realized_area_m2')
         if prior_area is not None:
@@ -68,6 +63,8 @@ def drape(selection, scan, native_roads, previous_report, output):
         meshes.append(dict(id=row['mesh_id'], source_id=row['source_id'], color='white', vertices=vertices.tolist(),
                            faces=inverse.reshape(-1, 3).tolist(), asset_origin_enu_m=vertices.mean(axis=0).tolist(),
                            semantic_class='RoadLines', collision_required='NoCollision', cast_shadow_required=False))
+        if 'material_rgba' in settings:
+            meshes[-1]['material_rgba'] = settings['material_rgba']
         records.append(dict(row, projection='Native visible LOD0 road triangle partition',
                             projection_checks=checks, realized_area_m2=float(requested.area)))
         print('EXACT_DRAPE', row['source_id'], len(lifted), checks['max_interpolation_gap_m'], flush=True)

@@ -82,7 +82,8 @@ def main():
                 pair_measurements=measures,accepted_equivalence_edges=accepted,ambiguous_equivalence_edges=ambiguous,
                 assembly_preview={k:v for k,v in assembly.items()if k!='lanes'},preview_lane_count=len(assembly['lanes']),
                 conditions=str(a.conditions),registration_source=str(a.registration),
-                applied=False,scope='Whole-lane ownership proposal only. Partial overlaps and noncongruent or epoch-dependent roads remain unresolved; no source map, topology or final SceneIR is written.')
+                applied=False,scope='Whole-lane ownership proposals. Partial overlaps, shape differences, and changes '
+                                    'across recording dates need review.')
     a.output.parent.mkdir(parents=True,exist_ok=True);a.output.write_text(json.dumps(report,indent=2)+'\n')
     print(json.dumps(dict(pair_count=len(measures),eligible=sum(r['eligible']for r in measures),aliases=len(aliases),
                          ambiguous=len(ambiguous),preview_lanes=len(assembly['lanes']),

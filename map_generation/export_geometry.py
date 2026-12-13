@@ -2,7 +2,6 @@
 
 
 def missing_surface_omission(entry):
-    """Explain an observed FBX omission only when the source remnant is negligible."""
     p=entry.get('native_precision')
     if not p or p['bounds_cm'] is not None or p['resolved_source_triangles']!=0 or p['unresolved_source_triangles']!=entry['faces']:
         return None
@@ -24,8 +23,55 @@ def footprint_area(building):
     return area(building['exterior'])-sum(area(ring) for ring in building.get('holes',[]))
 
 
+def shared_tile_origins(groups):
+    import numpy as np
+
+    origins = {}
+    for group in groups:
+        names = set(group['tiles'])
+        origin = np.asarray(group['origin_enu_m'],dtype=float)
+        if len(names)<2 or origin.shape!=(3,) or not np.isfinite(origin).all():
+            raise ValueError('Select adjacent surface tiles and a common ENU origin')
+        for name in names:
+            if name in origins and not np.array_equal(origins[name],origin):
+                raise ValueError('A surface tile must use one coordinate origin: '+name)
+            origins[name] = origin
+    return origins
+
+
+def edge_group_labels(face_count, groups):
+    import numpy as np
+
+    labels = np.full(face_count, -1, dtype=int)
+    for index, row in enumerate(groups):
+        ids = np.asarray(row['face_indices'])
+        if ids.ndim != 1 or not ids.size or not np.issubdtype(ids.dtype, np.integer):
+            raise ValueError('An edge group needs source triangle indices')
+        if not row.get('id') or not row.get('evidence') or ids.min() < 0 or ids.max() >= len(labels):
+            raise ValueError('Provide an edge group ID, its native observation and valid source faces')
+        if (labels[ids] >= 0).any():
+            raise ValueError('The same edge face was selected for multiple native components')
+        labels[ids] = index
+    return labels
+
+
+def partition_edge_faces(parts, retained, groups):
+    import numpy as np
+
+    labels = edge_group_labels(len(retained),groups)[retained]
+    separated = list(parts)
+    metadata = {}
+    for parent, indices in enumerate(parts):
+        selected = labels[indices]
+        separated[parent] = indices[selected < 0]
+        for index in np.unique(selected[selected >= 0]):
+            row = groups[index]
+            metadata[len(separated)] = dict(id=row['id'], evidence=row['evidence'], parent=parent)
+            separated.append(indices[selected == index])
+    return separated, metadata
+
+
 def resolved_skirt_faces(vertices,faces,minimum_altitude_m=1e-6):
-    """Keep closure faces with nonzero thickness after Blender float export."""
     import numpy as np
     triangles=np.asarray(vertices,dtype=np.float32).astype(np.float64)[faces]
     edges=np.stack([triangles[:,1]-triangles[:,0],triangles[:,2]-triangles[:,1],
@@ -41,7 +87,6 @@ def resolved_skirt_faces(vertices,faces,minimum_altitude_m=1e-6):
 
 
 def resolved_source_faces(vertices, faces, minimum_altitude_m=1e-6):
-    """Filter terrain and closure faces below the double-precision resolution threshold."""
     import numpy as np
     triangles = np.asarray(vertices, dtype=np.float64)[faces]
     edges = np.stack([triangles[:, 1] - triangles[:, 0],
@@ -63,12 +108,6 @@ def resolved_source_faces(vertices, faces, minimum_altitude_m=1e-6):
 
 
 def native_surface_bounds(vertices, faces):
-    """Compute inner and outer source envelopes in native centimeters.
-
-    The inner envelope uses faces exceeding the native squared-normal threshold,
-    0.1 mm thickness, and local float spacing. The outer envelope contains the
-    complete source mesh. These bounds account for native welding and rounding.
-    """
     import numpy as np
     xyz = (np.asarray(vertices, dtype=np.float32).astype(np.float64) * [100., -100., 100.]).astype(np.float32)
     faces = np.asarray(faces, dtype=np.int64)
@@ -82,8 +121,6 @@ def native_surface_bounds(vertices, faces):
         keep &= np.max(np.abs(edge), axis=1) > 2e-5
     longest = np.maximum.reduce([np.linalg.norm(edge.astype(np.float64),axis=1) for edge in edges])
     altitude_cm = np.sqrt(square.astype(np.float64))/np.maximum(longest,1e-30)
-    # Each rounded position has at most half a spacing of error per axis.
-    # Two opposing positions can therefore close one spacing diagonal.
     spacing = np.spacing(np.abs(triangles)).astype(np.float64)
     rounding_span_cm = np.linalg.norm(spacing, axis=2).max(1)
     minimum_altitude_cm = np.maximum(.01, rounding_span_cm)
@@ -95,4 +132,5 @@ def native_surface_bounds(vertices, faces):
         normal_squared_threshold_cm4=2e-5, equal_corner_threshold_cm=2e-5,
         minimum_resolved_triangle_altitude_m=.0001,
         maximum_native_position_rounding_span_m=float(rounding_span_cm.max()/100),
-        scope='Bounds of source faces resolved above 0.1 mm and the native-position float spacing. Native bounds must cover these and stay within complete source bounds; thinner slivers can survive or disappear in native import. Source vertices and the 1 mm bounds tolerance remain unchanged.')
+        scope='Compare bounds for faces above 0.1 mm and native float spacing. Native bounds must cover these faces within '
+              'the full source bounds, allowing 1 mm. Thinner slivers may disappear during import.')

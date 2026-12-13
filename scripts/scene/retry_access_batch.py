@@ -1,4 +1,4 @@
-"""Execute explicit Agent projection feedback for measured failed regions."""
+"""Retry access road generation with updated projection constraints."""
 import argparse,json
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor,as_completed

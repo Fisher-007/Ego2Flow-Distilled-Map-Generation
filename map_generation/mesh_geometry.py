@@ -6,7 +6,6 @@ import shapely
 
 
 def compact_vertices(mesh):
-    """Share identical XYZ vertices without changing triangle coordinates."""
     vertices = np.asarray(mesh['vertices'])
     unique, inverse = np.unique(vertices, axis=0, return_inverse=True)
     mesh['vertices'] = unique.tolist()
@@ -20,29 +19,41 @@ def boundary_segments(boundary):
     return shapely.linestrings(np.stack((coords[:-1], coords[1:]), axis=1)[ids[:-1] == ids[1:]])
 
 
+def _union_on_grid(polygons, grid_size):
+    try:
+        return shapely.union_all(polygons, grid_size=grid_size)
+    except shapely.errors.GEOSException:
+        if grid_size is None or grid_size <= 0:
+            raise
+        origin_cells = np.rint(shapely.total_bounds(polygons)[:2] / grid_size)
+        cells = shapely.transform(
+            shapely.set_precision(polygons, 0),
+            lambda xy: np.rint(xy / grid_size) - origin_cells,
+        )
+        merged = shapely.union_all(shapely.set_precision(cells, 1), grid_size=1)
+        restored = shapely.transform(merged, lambda xy: (xy + origin_cells) * grid_size)
+        return shapely.set_precision(restored, grid_size, mode='pointwise')
+
+
 def spatial_union(polygons, tile_m=100., workers=8, grid_size=None):
-    """Union complete polygons per tile, then union tile results without clipping."""
     if grid_size is not None:
-        # Normalize query footprints on the Boolean grid before noding coincident boundaries.
         polygons = shapely.set_precision(polygons, grid_size)
         polygons = polygons[~shapely.is_empty(polygons)]
     if len(polygons) < 250000:
-        return shapely.union_all(polygons, grid_size=grid_size)
+        return _union_on_grid(polygons, grid_size)
     cells = np.floor(shapely.bounds(polygons)[:, :2] / tile_m).astype(np.int64)
     cells -= cells.min(axis=0)
     keys = cells[:, 0] * (cells[:, 1].max() + 1) + cells[:, 1]
     order = np.argsort(keys)
     splits = np.r_[0, np.flatnonzero(np.diff(keys[order])) + 1, len(order)]
     def unite(index):
-        return shapely.union_all(polygons[order[splits[index]:splits[index+1]]], grid_size=grid_size)
-    # Partition intact triangles into tiles; workers inherit the caller's CPU affinity.
+        return _union_on_grid(polygons[order[splits[index]:splits[index+1]]], grid_size)
     with ThreadPoolExecutor(max_workers=workers) as pool:
         parts = list(pool.map(unite, range(len(splits) - 1)))
-    return shapely.union_all(parts, grid_size=grid_size)
+    return _union_on_grid(parts, grid_size)
 
 
 def carve_terrain(polygons, footprint, tile_m=100., workers=8):
-    """Exact local booleans against a partition of the complete road outline."""
     parts = []
     def divide(geometry):
         if geometry.is_empty:
@@ -77,7 +88,6 @@ def carve_terrain(polygons, footprint, tile_m=100., workers=8):
         boundary = ids[affected & ~removed]
         remnants = shapely.difference(polygons[boundary], local)
         clipped, parents = shapely.get_parts(shapely.constrained_delaunay_triangles(remnants), return_index=True)
-        # Normalize query-ring winding for consistent shared-edge overlap tests.
         overlap = float(shapely.area(shapely.intersection(
             shapely.orient_polygons(clipped), local)).sum())
         delta = float(shapely.area(clipped).sum() - shapely.area(remnants).sum())

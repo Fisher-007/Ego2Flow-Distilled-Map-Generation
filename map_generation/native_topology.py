@@ -2,6 +2,22 @@
 import xml.etree.ElementTree as ET
 
 
+def road_lane_sections(opendrive, road_ids):
+    from lxml import etree
+
+    for _, road in etree.iterparse(str(opendrive), events=('end',), tag='road', huge_tree=True):
+        road_id = int(road.get('id'))
+        if road_id in road_ids:
+            sections = road.findall('lanes/laneSection')
+            ends = [float(s.get('s')) for s in sections[1:]] + [float(road.get('length'))]
+            uses = [(float(s.get('s')), end, {int(lane.get('id')): lane.get('type')
+                     for lane in s.findall('*/lane')}) for s, end in zip(sections, ends)]
+            yield road_id, int(road.get('junction', '-1')), uses
+        road.clear()
+        while road.getprevious() is not None:
+            del road.getparent()[0]
+
+
 def topology_with_non_driving(native, path):
     import carla
 
@@ -42,8 +58,6 @@ def topology_with_non_driving(native, path):
                     a = float(sections[adjacent].get('s'))
                     b = float(sections[adjacent + 1].get('s')) if adjacent + 1 < len(sections) else lengths[rid]
                     target_lengths.append(b - a)
-                # Stay within the source section and its immediate successor,
-                # including the actual sub-metre retained source tails.
                 epsilon = min([.001, (high - low) / 4.] + [n / 4. for n in target_lengths])
                 start = native.get_waypoint_xodr(rid, lid, endpoint + (-epsilon if forward else epsilon))
                 successors = start.next(2. * epsilon)

@@ -1,12 +1,19 @@
 {
-  "model_id": "LEAD-your-installed-release",
-  "source_root": "/path/to/installed-lead",
-  "checkpoint_paths": ["/path/to/lead-checkpoint"],
-  "sensor_config": "/path/to/release-matched-sensors.json",
-  "navigation_config": "/path/to/release-matched-navigation.json",
-  "controller_config": "/path/to/release-matched-controller.json",
-  "learned_request_ids": [0],
+  "model_id": "LEAD-TFv6-RegNetY032",
+  "source_root": "/path/to/lead",
+  "checkpoint_paths": [
+    "/path/to/tfv6_regnety032/model_0030_0.pth",
+    "/path/to/tfv6_regnety032/model_0030_1.pth",
+    "/path/to/tfv6_regnety032/model_0030_2.pth"
+  ],
+  "sensor_config": "../examples/lead/sensors.example.json",
+  "navigation_config": "../examples/lead/navigation.example.json",
+  "controller_config": "../examples/lead/controller.example.json",
+  "learned_request_ids": [
+    0
+  ],
   "background_controller": "BasicAgent",
+  "target_speed_kmh": 20,
   "fixed_delta_seconds": 0.05,
   "seed": 0
 }

@@ -1,7 +1,4 @@
-"""Check local road-surface traversability along short CARLA routes.
-
-Use BasicAgent at low speed with traffic signals ignored for the geometry probe.
-"""
+"""Check local road-surface traversability along short CARLA routes."""
 import argparse
 import json
 import math

@@ -8,6 +8,7 @@ import subprocess
 
 def verify(map_path, source_report, output):
     import unreal
+    from scripts.build.replace_surface_assets import SURFACE_CATEGORIES
     report = json.loads(Path(source_report).read_text())
     assets = json.loads(Path(report['assets']).read_text())
     entries = {'map_assets_' + x['name']: x for x in assets['objects']}
@@ -45,26 +46,41 @@ def verify(map_path, source_report, output):
             bounds_error = max([0.] + [v for i in range(3) for v in (
                 outer_lo[i] - actual_lo[i], actual_hi[i] - outer_hi[i],
                 actual_lo[i] - inner['min'][i], inner['max'][i] - actual_hi[i])])
-            complex_collision = (mesh.get_editor_property('body_setup').get_editor_property('collision_trace_flag')
-                                 == unreal.CollisionTraceFlag.CTF_USE_COMPLEX_AS_SIMPLE)
+            body = mesh.get_editor_property('body_setup')
+            complex_collision = bool(body and body.get_editor_property('collision_trace_flag')
+                                     == unreal.CollisionTraceFlag.CTF_USE_COMPLEX_AS_SIMPLE)
+            section_collision = [
+                unreal.EditorStaticMeshLibrary.is_section_collision_enabled(mesh, 0, i)
+                for i in range(mesh.get_num_sections(0))]
             unit_frame = ([t.rotation.x, t.rotation.y, t.rotation.z, t.rotation.w] == [0., 0., 0., 1.]
                           and [t.scale3d.x, t.scale3d.y, t.scale3d.z] == [1., 1., 1.])
             actual = dict(mesh=key, component=component.get_path_name(),
                 position_error_cm=position_error, bounds_error_cm=bounds_error,
                 materials=materials, complex_collision=complex_collision,
+                section_collision=section_collision,
                 visible=component.is_visible(), hidden_in_game=component.get_editor_property('hidden_in_game'),
-                collision_profile=str(component.get_collision_profile_name()), unit_frame=unit_frame)
+                collision_profile=str(component.get_collision_profile_name()),
+                collision_mode=str(component.get_collision_enabled()), unit_frame=unit_frame)
+            segments = key.split('/')
+            actual['semantic_category'] = segments[4] if len(segments)>4 else None
             found[key].append(actual)
+            enabled = component.get_collision_enabled() != unreal.CollisionEnabled.NO_COLLISION
+            if row.get('display_only', False):
+                collision_ok = not enabled
+            else:
+                collision_ok = enabled and actual['collision_profile'] != 'NoCollision' and complex_collision and all(section_collision)
+            collision_ok = (collision_ok and row.get('component_collision_profile', actual['collision_profile']) == actual['collision_profile']
+                            and row.get('component_collision_mode', actual['collision_mode']) == actual['collision_mode'])
             if (position_error > .1 or bounds_error > .1 or materials != row['materials']
-                or not complex_collision or not unit_frame or not actual['visible']
-                or actual['hidden_in_game'] or actual['collision_profile'] == 'NoCollision'):
+                or actual['semantic_category'] != SURFACE_CATEGORIES[entry['kind']]
+                or not collision_ok or not unit_frame or not actual['visible'] or actual['hidden_in_game']):
                 errors.append(actual)
     counts = {k: len(v) for k, v in found.items() if len(v) != 1}
     result = dict(map=map_path, source_report=source_report,
         expected_surfaces=len(expected), persisted_surfaces=sum(map(len, found.values())),
         wrong_counts=counts, property_errors=errors, surfaces=found,
         reopened_saved_map=True, map_modified=False, passed=not counts and not errors,
-        scope='Saved declared surface identities, centered placement, source bounds, materials and complex collision; native rendering and driving remain separate.')
+        scope='Saved surface identities, origins, bounds, materials, and collision settings. Check rendering and driving in CARLA.')
     Path(output).write_text(json.dumps(result, indent=2) + '\n')
     if not result['passed']:
         raise RuntimeError('Saved native surface verification failed')

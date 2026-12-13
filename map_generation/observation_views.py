@@ -1,12 +1,18 @@
 """Select inspection views along a source trajectory."""
+import json
 import math
 
 
-def trajectory_anchors(rows, distance_m=20., heading_deg=15., max_gap_s=4.):
-    """Keep endpoints and changes in travel, heading or elapsed source time.
+def source_frame(path):
+    if path.name == 'real.jpg' and (path.parent / 'camera.json').is_file():
+        camera = json.loads((path.parent / 'camera.json').read_text())
+        return camera['log_id'], camera['camera'], camera['timestamp_ns']
+    if path.parent.parent.name == 'cameras' and path.stem.isdecimal():
+        return path.parents[3].name, path.parent.name, int(path.stem)
+    return None
 
-    Rows contain timestamp_ns, position_city_xyz_m and heading_rad.
-    """
+
+def trajectory_anchors(rows, distance_m=20., heading_deg=15., max_gap_s=4.):
     if min(distance_m, heading_deg, max_gap_s) <= 0:
         raise ValueError('Observation spacing must be positive')
     if not rows:
@@ -31,12 +37,20 @@ def trajectory_anchors(rows, distance_m=20., heading_deg=15., max_gap_s=4.):
 
 
 def window_view_coverage(decision, realization):
-    """Summarize reviewed source/native image pairs."""
     expected = list(dict.fromkeys(decision.get('review_views', [])))
     checks = {row['view_id']: row for row in realization.get('view_checks', [])}
-    covered = [key for key in expected if checks.get(key, {}).get('passed') is True
-               and checks[key].get('source_image') and checks[key].get('native_image')]
-    return {'required_views': expected, 'reviewed_views': covered,
-            'unreviewed_views': [key for key in expected if key not in covered],
-            'complete': bool(expected) and len(covered) == len(expected),
-            'scope': 'Coverage of the declared inspection views. The external reviewer supplies visual judgments; intermediate frames are not automatically verified.'}
+    reviewed = []
+    for key in expected:
+        row = checks.get(key, {})
+        inspected = row.get('inspected', row.get('source_native_pair_actually_viewed',
+                                                isinstance(row.get('passed'), bool)))
+        if inspected is True and row.get('source_image') and row.get('native_image'):
+            reviewed.append(key)
+    accepted = [key for key in reviewed if checks[key].get('passed') is True]
+    return {'required_views': expected, 'reviewed_views': reviewed,
+            'accepted_views': accepted,
+            'unreviewed_views': [key for key in expected if key not in reviewed],
+            'unresolved_views': [key for key in reviewed if key not in accepted],
+            'inspection_complete': bool(expected) and len(reviewed) == len(expected),
+            'complete': bool(expected) and len(accepted) == len(expected),
+            'scope': 'Coverage of the requested views. Review intermediate frames separately.'}

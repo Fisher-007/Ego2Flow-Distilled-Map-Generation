@@ -1,4 +1,4 @@
-"""Realize graph-selected road, terrain and foundation height consistency."""
+"""Align road, terrain, and foundation elevations."""
 import argparse
 from copy import deepcopy
 import json
@@ -22,7 +22,6 @@ def at_grade_roads(scene, roads, buffer_m, propagate_internal=False, building_pa
         if (tags.get('bridge') not in (None, 'no', 'false', '0') or
             (not exempt_tunnel and tags.get('tunnel') not in (None, 'no', 'false', '0')) or str(tags.get('layer', '0')) != '0'):
             separate.add(key)
-    # Carry source layer relations through height fitting into terrain construction.
     for relation in scene.get('physical_layer_relations',[]):
         excluded=relation.get('terrain_carving_excluded_source_ids',[relation['a'],relation['b']])
         separate.update(key for key in excluded if key in lanes)
@@ -44,7 +43,6 @@ def at_grade_roads(scene, roads, buffer_m, propagate_internal=False, building_pa
         if mesh.get('kind') == 'connection_closure':
             keys.update(mesh[side + '_source_lane_id'] if side + '_source_lane_id' in mesh
                         else by_id[mesh[side + '_mesh_id']].get('source_lane_id') for side in ('from', 'to'))
-        # Classify shared ground by its realized domain rather than nearby source aliases.
         is_shared_ground=mesh.get('kind')=='inferred_shared_road_ground'
         (excluded if keys & separate and not is_shared_ground else ground).append(mesh)
     protection = shapely.union_all([shapely.LineString(lanes[key]['centerline']).buffer(
@@ -53,7 +51,6 @@ def at_grade_roads(scene, roads, buffer_m, propagate_internal=False, building_pa
 
 
 def fit_foundations(scene, terrain, roads):
-    # Fit foundations before reconstructing elevated parts and passage openings.
     layered = scene.get('building_layer_source_buildings', [])
     if layered:
         scene['buildings'] = deepcopy(layered)
@@ -138,13 +135,11 @@ def main():
         before = shapely.from_wkt((args.resume_carved.parent / 'road_footprint.wkt').read_text())
         carve_review = read(args.resume_carved.with_name('carved_top_review.json'))
         if 'current_roads' in carve_review:
-            # Read the current-input metadata attached to incremental DEM carves.
             source_selection = dict(input_scene=carve_review.get('input_scene'),
                                     input_roads=carve_review['current_roads'])
         else:
             source_selection = read(args.resume_carved.parent.parent / 'selection.json')
         if all(source_selection[k] == selection[k] for k in ('input_scene', 'input_roads')):
-            # Reuse matching source files; compare footprints when the paths differ.
             difference = 0.
             selection['carving_reuse'] = 'Same explicitly retained input scene and road files'
         else:
@@ -163,7 +158,6 @@ def main():
             terrain = read(args.resume_carved)
     else:
         carved = args.output / 'carved'; carved.mkdir(exist_ok=True)
-        # Defer closure generation until the ground fit completes.
         prepare_terrain(scene, ground_roads, carved, close_edges=False)
         terrain = read(carved / 'terrain_mesh.json')
     if not args.resume_ground:
@@ -181,7 +175,8 @@ def main():
                   source_supported_passages=scene.get('building_passage_review'),
                   source_road_geometry_and_rules_retained=True,
                   zero_area_faces_removed=removed,
-                  scope='Inferred context support around retained roads. Observed curbs, accesses, bridge decks and driving require their separate source-dependent construction and review.')
+                  scope='Estimated terrain support around retained roads. Use source evidence to check curbs, entrances, '
+                        'and bridge decks during driving.')
     (args.output / 'support_review.json').write_text(json.dumps(report, indent=2) + '\n')
     print(json.dumps(dict(ground=review, buildings=len(foundations), separate_level_sources=len(separate))), flush=True)
 
@@ -189,7 +184,6 @@ def main():
 def fit_city_ground(scene, terrain, ground_roads, protected, settings, args, selection):
     print('Sharing duplicated carved-terrain vertices', flush=True)
     selection['terrain_vertex_compaction'] = compact_vertices(terrain)
-    # Construct closure skirts from the solved terrain.
     terrain['seam_vertices'], terrain['seam_faces'] = [], []
     vertices = np.asarray(terrain['vertices'])
     selected = shapely.box(*vertices[:, :2].min(0), *vertices[:, :2].max(0))

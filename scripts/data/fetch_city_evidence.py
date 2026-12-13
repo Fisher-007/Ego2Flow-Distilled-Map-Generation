@@ -63,8 +63,6 @@ def main():
                     selected.append(obj)
                     last = timestamp
 
-        # Independent sparse sampling of the streams drifts out of alignment.
-        # Pair each actual image with its nearest source sweep before extraction.
         images = ([dict(key=prefix+str(path.relative_to(folder)))
                    for camera in args.pair_existing_cameras
                    for path in sorted((folder/'sensors/cameras'/camera).glob('*.jpg'))]
@@ -115,7 +113,7 @@ def main():
                   "objects": selected, "bytes": sum(obj["size"] for obj in selected),
                   "image_lidar_pairs": pairs,
                   "maximum_pair_difference_s": max((abs(row['difference_s']) for row in pairs), default=None),
-                  "failures": failures, "scope": "Static construction evidence and labels; sparse imagery does not provide synchronized planner histories."}
+                  "failures": failures, "scope": "Sparse source images and annotations for static construction review."}
         write_json(args.output / (identity+".json"), report)
         reports.append({k:v for k,v in report.items() if k!="objects"})
         write_json(args.output / "summary.json", reports)

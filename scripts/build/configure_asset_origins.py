@@ -64,7 +64,8 @@ def configure_in_editor(output, map_asset, assets_file):
                                 source_precision=precision))
     missing = sorted(selected.keys() - seen)
     report = dict(map=map_asset, assets=assets_file, placed=records, missing=missing,
-                  passed=not missing, scope="Manifest placement and imported local bounds; runtime collision and rendering remain separate.")
+                  passed=not missing, scope="Asset placement and local bounds after import. Check runtime collision and "
+                                            "rendering separately.")
     Path(output).write_text(json.dumps(report, indent=2) + "\n")
     if missing:
         raise ValueError("Missing centered export tiles: " + str(missing))

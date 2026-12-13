@@ -19,7 +19,6 @@ def save(path, value):
 
 
 def source_waypoint_transfer(old_mapping, current_mapping, source_lanes=None, source_tolerance=.003):
-    """Resolve retained native samples through their exact source-lane stations."""
     from collections import defaultdict
     from scripts.scene.transfer_native_signals import _station
     from shapely.geometry import LineString, Point, Polygon
@@ -62,8 +61,6 @@ def source_waypoint_transfer(old_mapping, current_mapping, source_lanes=None, so
                     previous_road_id=record['road_id'], previous_lane_id=record['lane_id'],
                     previous_s_m=record['s_m'], road_id=rid, lane_id=lane, s_m=road_s)))
         if not candidates:
-            # Inferred bridge intervals are compiled movement geometry, not
-            # AV2 lane intervals. Retain only the same declared movement and XY.
             meta = old_mapping['roads'].get(str(record['road_id']))
             current = current_mapping['roads'].get(str(record['road_id']))
             if meta and meta == current and compatible(meta, route_ids):
@@ -82,7 +79,7 @@ def source_waypoint_transfer(old_mapping, current_mapping, source_lanes=None, so
                                     source_geometry_support='retained_compiled_bridge', source_geometry_supported=None,
                                     current_source_centerline_error_m=None, current_source_envelope_outside_m=None,
                                     source_lane_path=meta['source_lane_path'], retained_native_xy=True,
-                                    bridge_scope='Same explicit inferred movement interval and directed source path; not an observed AV2 lane.')
+                                    bridge_scope='Inferred movement along the same directed source path and interval.')
                     station += length
             raise ValueError('Retained waypoint has no compatible current source interval: '+str(record))
         selected = min(candidates, key=lambda row: row[:5])
@@ -122,7 +119,6 @@ def source_waypoint_transfer(old_mapping, current_mapping, source_lanes=None, so
 
 
 def refresh_waypoints(value, native, checks, xy_tolerance, transfer=None, route_ids=None):
-    """Update executable samples at retained native or explicit source stations."""
     if isinstance(value, list):
         for item in value:
             refresh_waypoints(item, native, checks, xy_tolerance, transfer, route_ids)
@@ -203,7 +199,6 @@ def main():
             missing = set(route['source_lane_ids']) - source_ids
             if missing:
                 raise ValueError('Source task intervals absent from current native metadata: ' + str(sorted(missing)))
-            # Keep source reference positions alongside waypoints sampled from the current OpenDRIVE.
             if transfer is not None and 'native_plan' in route.get('navigation_context', {}):
                 context = route['navigation_context']
                 context['previous_native_plan'] = context.pop('native_plan')
@@ -211,7 +206,8 @@ def main():
                     scope='Same source-backed navigation context, native samples rebound through recorded source intervals.')
             route['height_revision'] = dict(map=a.map, navigation=str((a.roads / 'roads.xodr').resolve()),
                 source_positions_retained=True,
-                scope='Exact source reference positions and branch choices retained. Executable native records have current source-station identities, widths and elevations; physical execution remains pending.')
+                scope='Route inputs retain source positions and branches, with updated station references, widths, and '
+                      'elevations for runtime checks.')
         info = read(source / 'handoff/map_info.json')
         info['inherited_runtime_evidence'] = info.pop('runtime_evidence', {})
         info['inherited_generation'] = info.pop('generation', {})
@@ -230,7 +226,7 @@ def main():
             if current_signals['source_programs'] != signals['source_programs']:
                 raise ValueError('Current binding manifest changed source signal programs')
             signals = dict(signals, bindings=current_signals['bindings'], current_binding_source=str(a.signals),
-                scope='Retained source programs and current source-station native approach bindings. Actual runtime checks remain separate.')
+                scope='Source signal programs with updated approach stations for runtime verification.')
         for name, data in [('map_info.json', info), ('candidate_routes.json', routes),
                            ('area_index.json', read(source / 'handoff/area_index.json')),
                            ('signal_programs.json', signals)]:
@@ -262,7 +258,7 @@ def main():
         print(row, flush=True)
         save(a.output / 'review.json', dict(configured_areas=len(configs), prepared_areas=len(rows),
             records=rows, source_time_and_routes_retained=True, native_runtime_passed=False,
-            scope='Current source-station navigation handoffs only. Previous native parked fits are not copied. Source joint states and branches remain exact; native execution pending.'))
+            scope='Navigation inputs retain source states and branches. Refit parked vehicles on the current map.'))
     if len({row['area_id'] for row in rows}) != len(configs):
         raise ValueError('Repeated source Area identity')
 

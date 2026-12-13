@@ -1,9 +1,4 @@
-"""Export final OpenDRIVE road meshes, carved DEM and building masses to FBX.
-
-Run with the map Python environment; this script clips terrain using Shapely,
-then invokes Blender for the blend/FBX export. All input geometry is ENU meters.
-"""
-
+"""Export final OpenDRIVE road meshes, carved DEM and building masses to FBX."""
 import argparse
 import json
 import os
@@ -11,7 +6,6 @@ from pathlib import Path
 import subprocess
 import sys
 
-# Use a shared 0.01 mm Boolean grid before extruding terrain closures.
 BOOLEAN_GRID_M = 1e-5
 
 
@@ -20,7 +14,6 @@ def write_json(path, value):
 
 
 def plane_heights(triangles, xy):
-    """Interpolate original triangle planes at new boundary vertices."""
     import numpy as np
 
     normals = np.cross(triangles[:, 1] - triangles[:, 0],
@@ -33,7 +26,6 @@ def surface_heights(triangles, tree, xy, label, coverage_tolerance_m=2 * BOOLEAN
     import numpy as np
     import shapely
 
-    # Boundary coordinates can differ from their source faces by GEOS roundoff.
     pairs = tree.query(shapely.points(xy), predicate="dwithin", distance=coverage_tolerance_m)
     heights = np.full(len(xy), -np.inf)
     np.maximum.at(heights, pairs[0], plane_heights(triangles[pairs[1]], xy[pairs[0]]))
@@ -63,7 +55,6 @@ def prepare_terrain(scene, roads, output, close_edges=True):
         raise ValueError("Road triangles must be finite with upward ENU winding")
     road_polygons = shapely.polygons(road_triangles[:, :, :2])
     original_footprint = spatial_union(road_polygons, grid_size=BOOLEAN_GRID_M)
-    # Snap the outline once, then intersect the DEM at floating precision.
     footprint = shapely.orient_polygons(shapely.set_precision(
         shapely.set_precision(original_footprint, BOOLEAN_GRID_M), 0), exterior_cw=True)
     (output / 'road_footprint.wkt').write_text(shapely.to_wkt(footprint, rounding_precision=-1))
@@ -73,8 +64,6 @@ def prepare_terrain(scene, roads, output, close_edges=True):
     vertices = np.asarray(terrain["vertices"], dtype=float)
     faces = np.asarray(terrain["faces"], dtype=int)
     triangles = vertices[faces]
-    # An already assembled terrain may contain vertical closure walls. They
-    # cannot supply a height field for XY clipping and are rebuilt below.
     projected_area = np.cross(triangles[:, 1] - triangles[:, 0],
                               triangles[:, 2] - triangles[:, 0])[:, 2]
     top = np.abs(projected_area) > 1e-10
@@ -91,7 +80,6 @@ def prepare_terrain(scene, roads, output, close_edges=True):
     added_faces[winding < 0] = added_faces[winding < 0, ::-1]
     carved_vertices = np.concatenate((vertices, added.reshape(-1, 3)))
     carved_faces = np.concatenate((faces[~affected], added_faces))
-    # Compact away source DEM vertices wholly inside roads.
     used, indices = np.unique(carved_faces, return_inverse=True)
     carved_vertices, carved_faces = carved_vertices[used], indices.reshape(-1, 3)
 
@@ -107,9 +95,8 @@ def prepare_terrain(scene, roads, output, close_edges=True):
         terrain_clipped_triangles=cut['boundary_count'], road_footprint_computation_parts=cut['footprint_parts'],
         terrain_result_triangles=len(carved_faces), terrain_result_vertices=len(carved_vertices),
         terrain_road_overlap_m2=overlap, terrain_clip_area_error_m2=area_error,
-        scope='Completed XY carve before ground fitting and edge closure; same input geometry required for reuse.'))
+        scope='Terrain cut before ground fitting and edge closure. Reuse requires identical input geometry.'))
 
-    # Build vertical skirts along the road union boundary, including internal holes.
     outlines = (shapely.get_parts(shapely.segmentize(shapely.boundary(footprint), 1.0))
                 if close_edges else [])
     road_tree, terrain_tree = shapely.STRtree(road_polygons), shapely.STRtree(polygons)
@@ -119,14 +106,11 @@ def prepare_terrain(scene, roads, output, close_edges=True):
         road_z = surface_heights(road_triangles, road_tree, points, "road mesh")
         ground_z = surface_heights(triangles, terrain_tree, points, "terrain")
         deltas.extend((road_z - ground_z).tolist())
-        # Each segment gets its own vertices; skip zero-height triangles.
         for i in range(len(points) - 1):
             a = np.asarray([*points[i], road_z[i], ground_z[i]])
             b = np.asarray([*points[i + 1], road_z[i + 1], ground_z[i + 1]])
             da, db = a[2] - a[3], b[2] - b[3]
             sections = [a, b]
-            # At a cut/fill transition, split at zero height to avoid a folded
-            # wall quad where road and DEM exchange their vertical order.
             if da * db < 0:
                 sections.insert(1, a + (b - a) * da / (da - db))
             for start, end in zip(sections, sections[1:]):
@@ -176,15 +160,18 @@ def prepare_terrain(scene, roads, output, close_edges=True):
                       if k not in ('connection_closure', 'av2_surface_restoration')}, indent=2), flush=True)
 
 
-def export_blender(scene, roads, output, scene_path, roads_path, surfaces_only=False, tile_size_m=0., surface_kinds=None, center_tile_origins=False, coordinate_condition=None, road_patch=None):
+def export_blender(scene, roads, output, scene_path, roads_path, surfaces_only=False, tile_size_m=0., surface_kinds=None, center_tile_origins=False, coordinate_condition=None, road_patch=None, edge_groups=()):
     import bpy
     import numpy as np
     sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
     from map_generation.export_geometry import footprint_area, resolved_skirt_faces, resolved_source_faces, native_surface_bounds
+    from map_generation.export_geometry import partition_edge_faces, shared_tile_origins
 
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from preview_coarse import building_mesh, material, mesh_object
 
+    settings = (coordinate_condition or {}).get('native_construction',{}).get('settings',{})
+    shared_origins = shared_tile_origins(settings.get('shared_tile_origins',[]))
     kinds = surface_kinds or ['road', 'terrain', 'road_edge']
     terrain = (json.loads((output / "terrain_mesh.json").read_text())
                if any(kind in kinds for kind in ('terrain', 'road_edge')) else None)
@@ -233,7 +220,6 @@ def export_blender(scene, roads, output, scene_path, roads_path, surfaces_only=F
             if not len(faces):
                 return 0.
         if tile_size_m:
-            # Assign complete triangles to spatial assets.
             cells = np.floor(vertices[faces, :2].mean(1) / tile_size_m).astype(np.int64)
             _, group = np.unique(cells, axis=0, return_inverse=True)
             order = np.argsort(group, kind='stable')
@@ -242,15 +228,19 @@ def export_blender(scene, roads, output, scene_path, roads_path, surfaces_only=F
                      for start in range(low, high, 250000)]
         else:
             parts = [np.arange(len(faces))]
+        group_records = {}
+        if kind == 'road_edge' and edge_groups:
+            original_indices = np.flatnonzero(keep)
+            parts, group_records = partition_edge_faces(parts, keep, edge_groups)
         error = 0.
         for index, ids in enumerate(parts):
+            if not len(ids):
+                continue
             offset=(road_patch.get('surface_name_offsets',{}).get(kind,
                     road_patch.get('surface_name_offset',0) if kind=='road' else 0)
                     if road_patch else 0)
-            name = kind + ('_' + str(index+offset) if tile_size_m else '')
+            name = kind + ('_' + str(index+offset) if tile_size_m or index in group_records else '')
             if kind=='road_edge':
-                # Native import rejects zero-height closure sheets. Inspect
-                # the same float coordinates Blender will actually export.
                 used,local=np.unique(faces[ids],return_inverse=True)
                 keep,diagnosis=resolved_skirt_faces(vertices[used],local.reshape(-1,3))
                 if diagnosis['removed_triangles']:
@@ -259,9 +249,8 @@ def export_blender(scene, roads, output, scene_path, roads_path, surfaces_only=F
                 if not len(ids):continue
             used, local = np.unique(faces[ids], return_inverse=True)
             expected = vertices[used]
-            origin=None
-            if center_tile_origins:
-                # Store tile-local vertices with city coordinates in the component placement.
+            origin = shared_origins.get(name)
+            if origin is None and center_tile_origins:
                 origin=np.r_[np.round((expected[:,:2].min(0)+expected[:,:2].max(0))/2),0.]
             exported=expected if origin is None else expected-origin
             obj = mesh_object(name, exported.tolist(), local.reshape(-1, 3).tolist(), materials[kind], collection)
@@ -274,6 +263,11 @@ def export_blender(scene, roads, output, scene_path, roads_path, surfaces_only=F
             error = max(error, float(np.max(np.abs(restored - expected))))
             obj['source_mesh_file'] = str(roads_path) if kind == 'road' else str(output / 'terrain_mesh.json')
             record(obj, kind, source_id, origin)
+            if index in group_records:
+                entry = group_records[index]
+                parent = kind + ('_' + str(entry['parent']+offset) if tile_size_m else '')
+                records[-1]['native_edge_group'] = dict(id=entry['id'], evidence=entry['evidence'],
+                    parent_tile=parent, face_indices=original_indices[ids].tolist())
             if pavement[ids].any():
                 records[-1]['material_kinds'] = [kind, 'road']
                 records[-1]['material_face_counts'] = {kind:int((~pavement[ids]).sum()), 'road':int(pavement[ids].sum())}
@@ -282,8 +276,6 @@ def export_blender(scene, roads, output, scene_path, roads_path, surfaces_only=F
             raise ValueError('Blender surface coordinate error exceeds 1 mm: ' + str(error))
         return error
 
-    # Concatenate unchanged pieces into one road asset, avoiding thousands of
-    # small UE assets/draw calls. Their provenance remains in road_meshes.json.
     kinds=surface_kinds or ['road','terrain','road_edge']
     road_coordinate_error=terrain_coordinate_error=edge_coordinate_error=None
     if 'road' in kinds:
@@ -314,8 +306,6 @@ def export_blender(scene, roads, output, scene_path, roads_path, surfaces_only=F
         "apply_scale_options": "FBX_SCALE_UNITS", "axis_forward": "-Y", "axis_up": "Z",
         "use_space_transform": True, "bake_space_transform": False, "bake_anim": False,
     }
-    # The blend is inspectable in world space. FBX keeps local vertices at
-    # zero transform; the native installer applies the recorded origins.
     for entry in records:
         if 'asset_origin_enu_m' in entry:bpy.data.objects[entry['name']].location=entry['asset_origin_enu_m']
     bpy.ops.wm.save_as_mainfile(filepath=str(output / "map_assets.blend"))
@@ -367,6 +357,7 @@ def main():
     parser.add_argument('--center-tile-origins',action='store_true',help='Store surface vertices near their tile origin; install using the recorded world placement')
     parser.add_argument('--coordinate-conditions',type=Path,help='Graph-selected native surface coordinate convention')
     parser.add_argument('--road-patch',type=Path,help='Prepared complete-cell road replacement metadata')
+    parser.add_argument('--edge-groups', type=Path, help='Source edge triangles to cook as separate native mesh components')
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else sys.argv[1:]
     args = parser.parse_args(argv)
     coordinate_condition=None
@@ -382,7 +373,8 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     if args.blender_stage:
         patch=json.loads(args.road_patch.read_text()) if args.road_patch else None
-        export_blender(scene, roads, output, scene_path, roads_path, args.surfaces_only, args.tile_size_m, args.surface_kinds, args.center_tile_origins, coordinate_condition,patch)
+        groups = json.loads(args.edge_groups.read_text())['groups'] if args.edge_groups else ()
+        export_blender(scene, roads, output, scene_path, roads_path, args.surfaces_only, args.tile_size_m, args.surface_kinds, args.center_tile_origins, coordinate_condition, patch, groups)
     else:
         needs_terrain = any(kind in (args.surface_kinds or ['road', 'terrain', 'road_edge'])
                             for kind in ('terrain', 'road_edge'))
@@ -411,6 +403,7 @@ def main():
                        (["--center-tile-origins"] if args.center_tile_origins else [])+
                        (["--coordinate-conditions",str(args.coordinate_conditions.resolve())] if args.coordinate_conditions else [])+
                        (["--road-patch",str(args.road_patch.resolve())] if args.road_patch else [])+
+                       (["--edge-groups",str(args.edge_groups.resolve())] if args.edge_groups else [])+
                        (["--surface-kinds"]+args.surface_kinds if args.surface_kinds else []), env=env, check=True)
 
 

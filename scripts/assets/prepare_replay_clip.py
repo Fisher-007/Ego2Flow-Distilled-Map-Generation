@@ -54,7 +54,8 @@ def main():
         frames.append({**state,'ego':{'timestamp_ns':t,'position_local_xyz_m':(ego.translation-origin).tolist(),
             'city_rotation':ego.rotation.tolist()},'source_image':image['source_image']})
     calibration=min(frames,key=lambda f:abs(f['timestamp_ns']-a.calibration_ns))['timestamp_ns'] if a.calibration_ns else images[-1]['timestamp_ns']
-    save(a.output/'history.json',{'scope':'Observed source camera window, using past-only actor snapshots. Offline role labels never supply future trajectories to a policy.',
+    save(a.output/'history.json',{'scope':'Camera frames with actor poses estimated from past observations. Future '
+                                          'trajectories are reserved for evaluation.',
         'camera':a.camera,'anchor_timestamp_ns':images[-1]['timestamp_ns'],'frames':frames,
         'calibration_timestamp_ns':calibration,
         'ego_SE3_camera_cv':camera.ego_SE3_cam.transform_matrix.tolist(),'K_av2':camera.intrinsics.K.tolist(),

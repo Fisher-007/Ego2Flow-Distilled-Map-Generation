@@ -1,7 +1,4 @@
-"""Accumulate AV2 LiDAR and propose static context for image review.
-
-Source poses align sweeps; annotated cuboids remove foreground objects.
-"""
+"""Accumulate AV2 LiDAR and propose static context for image review."""
 import argparse
 import json
 from pathlib import Path
@@ -43,7 +40,6 @@ def main():
         points.append(city-origin)
         sweeps.append({'timestamp_ns':ts, 'points':len(xyz), 'annotated_foreground_removed':int((~keep).sum()), 'cuboids':len(rows)})
     xyz = np.concatenate(points)
-    # 15 cm voxels suppress repeated returns without changing coordinates.
     _, idx = np.unique(np.floor(xyz/.15).astype(int), axis=0, return_index=True)
     xyz = xyz[idx]; city = xyz+origin
     ground_z = ground.get_ground_height_at_xy(city[:,:2])-origin[2]
@@ -60,8 +56,6 @@ def main():
     buildings = shapely.union_all([shapely.Polygon(b['exterior'], b.get('holes',[])).buffer(1.) for b in scene['buildings']])
     roads = shapely.union_all([(shapely.Polygon(l['left_boundary']+list(reversed(l['right_boundary']))).buffer(0) if 'left_boundary' in l else shapely.LineString(l['centerline']).buffer(l.get('width_m',3.2)/2)) for l in scene['fusion_map']['lanes']])
     high = (height>3.) & (height<28.) & ~shapely.contains(buildings, shapely.points(xyz[:,:2]))
-    # Group nearby canopy returns. Ground/roof height and positions are measured;
-    # the native tree species and individual tree decomposition remain approximate.
     canopy = xyz[high]; cells, counts = np.unique(np.floor(canopy[:,:2]/1.5).astype(int),axis=0,return_counts=True)
     cells = cells[counts>=8]; centers = (cells+.5)*1.5
     graph = cKDTree(centers).sparse_distance_matrix(cKDTree(centers),2.2,output_type='coo_matrix')
@@ -70,7 +64,6 @@ def main():
     for label in np.unique(labels):
         group=centers[labels==label]
         if len(group)<3:continue
-        # Long connected crowns are represented by spaced existing tree assets.
         selected=[]
         for xy in group:
             if selected and np.linalg.norm(np.array(selected)-xy,axis=1).min()<6.:continue
@@ -118,7 +111,7 @@ def main():
         views.append({**view,'observed_pixel_fraction':float(measured.mean()),'depth_limit':'Sparse measured camera-forward depth; zero means unknown, not sky/far. Do not feed this directly as dense Cosmos control.'})
     report={'scene':str(a.scene),'log':str(a.log_dir),'source_log_registration':registration,'sweeps':sweeps,'static_voxels':len(xyz),
         'canopy_candidates':candidates,'views':views,
-        'limits':'Color/semantic verification and native asset placement required. These are canopy candidates, not individually identified trees. LiDAR does not observe every facade or recover albedo.'}
+        'limits':'Canopy candidates from partial LiDAR coverage. Check color, semantic class, and placement in the native map.'}
     (a.output/'evidence.json').write_text(json.dumps(report,indent=2)+'\n')
     import matplotlib;matplotlib.use('Agg')
     import matplotlib.pyplot as plt

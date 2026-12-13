@@ -33,14 +33,11 @@ def prepare(conditions, output, max_side=256):
         name = spec["id"].replace(":", "_")
         texture_path = output / (name + ".png")
         cv2.imwrite(str(texture_path), texture)
-        # Centimetre unit panel: X follows the measured left-to-right tangent,
-        # Z is vertical, and UVs preserve the source face's four-corner order.
         mesh_path = output / (name + ".obj")
         outline = spec.get("face_outline_uv")
         if outline is None:
             mesh_path.write_text("o observed_sign_face\nv -50 0 -50\nv 50 0 -50\nv 50 0 50\nv -50 0 50\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nf 1/1 3/3 2/2\nf 1/1 4/4 3/3\n")
         else:
-            # Clip the face to the measured outline within its bounding frame.
             lines = ["o observed_sign_face"]
             for u, v in outline:
                 lines.append("v %.9g 0 %.9g" % (100*(u-.5), 100*(.5-v)))
@@ -48,7 +45,6 @@ def prepare(conditions, output, max_side=256):
             lines.extend("f 1/1 %d/%d %d/%d" % (i, i, i+1, i+1)
                          for i in range(2, len(outline)))
             mesh_path.write_text("\n".join(lines) + "\n")
-        # Use the measured face outline for the collision body.
         body_outline = outline or [[0, 0], [1, 0], [1, 1], [0, 1]]
         count = len(body_outline)
         back_path = output / (name + "_back.obj")
@@ -70,7 +66,7 @@ def prepare(conditions, output, max_side=256):
                       face_outline_uv=outline, backing_mesh=str(back_path.resolve()),
                       backing_thickness_m=.02,
                       source_edge_lengths_px=[float(np.linalg.norm(corners[(i+1)%4]-corners[i])) for i in range(4)],
-                      scope="Perspective rectification of the original observed sign. Upsampling adds no source detail; no generated text or policy authority.")
+                      scope="Perspective correction of the observed sign using the original text and image detail.")
         spec["source_face_asset"] = record
         records.append(record)
     (output / "assets.json").write_text(json.dumps(dict(objects=records), indent=2) + "\n")

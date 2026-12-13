@@ -1,7 +1,4 @@
-"""Read a native map's visible components, surface materials and lighting.
-
-Run a read-only inspection through the configured Unreal editor.
-"""
+"""Read a native map's visible components, surface materials and lighting."""
 import json
 from collections import Counter
 from pathlib import Path

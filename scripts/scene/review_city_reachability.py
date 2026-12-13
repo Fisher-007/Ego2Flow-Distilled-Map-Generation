@@ -37,7 +37,8 @@ def main():
     result=dict(passenger_lane_count=len(lanes),passenger_directed_length_m=sum(lengths),
         strong_components=len(components),largest_components=[dict(lanes=len(components[i]),length_m=lengths[n]) for n,i in enumerate(ranked[:10])],
         areas=areas,area_pairs=pairs,unreachable_area_pairs=[r for r in pairs if not r['reachable']],
-        scope='Directed source-successor reachability for at least one passenger lane per Area. Lateral changes, native navigation, controls and driving require separate checks.')
+        scope='Directed passenger access through at least one lane per area. Check lane changes, navigation, controls, and '
+              'driving separately.')
     a.output.parent.mkdir(parents=True,exist_ok=True);a.output.write_text(json.dumps(result,indent=2)+'\n')
     print(dict(passenger_lanes=len(lanes),strong_components=len(components),
         largest_component_length_fraction=lengths[0]/sum(lengths),unreachable_area_pairs=len(result['unreachable_area_pairs'])),flush=True)

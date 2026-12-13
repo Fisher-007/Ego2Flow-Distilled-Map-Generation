@@ -1,10 +1,4 @@
-"""Compile reviewed AV2 stop relations into CARLA-native sign references.
-
-One observed approach may have several sign heads and several legal movements.
-The primary native head binds each movement so CARLA can derive both upstream
-stop boxes and conflicting-traffic check boxes. Additional observed heads stay
-in the realization manifest for visual placement, without duplicate controls.
-"""
+"""Link AV2 stop signs to native lane references."""
 from collections import defaultdict
 from map_generation.traffic_signals import _approach_interval
 import json
@@ -39,8 +33,6 @@ def compile_stops(scene, metadata, graph, evidence, xodr_path, output, signal_id
     root = ET.parse(xodr_path).getroot()
     roads = {int(r.get('id')): r for r in root.findall('road')}
     native = carla.Map(scene['map_id'], Path(xodr_path).read_text())
-    # Caller-selected range permits incremental source controls while keeping
-    # all existing native identities unchanged.
     existing_ids = {e.get('id') for road in roads.values() for e in road.findall('signals/*')}
     records = []
     for number, (source_ids, decisions) in enumerate(sorted(grouped.items())):
@@ -55,7 +47,6 @@ def compile_stops(scene, metadata, graph, evidence, xodr_path, output, signal_id
         axis = int(np.argmin(observed['dimensions_lwh_m'][:2]))
         positive = selected['front_cuboid_side']=='positive' if 'front_cuboid_side'in selected else selected['front_cuboid_positive_side']
         front = rotation[:2, axis] * (1 if positive else -1)
-        # Native blueprint receives +90 degrees in TrafficLightManager.
         heading = math.atan2(front[1], front[0]) + math.pi
         references = []; approaches = []
         for source_id in source_ids:
@@ -66,8 +57,6 @@ def compile_stops(scene, metadata, graph, evidence, xodr_path, output, signal_id
             endpoint_error = float(np.linalg.norm(np.asarray(child['centerline'][-1]) - endpoint))
             if endpoint_error > .02:
                 raise ValueError('No compiler endpoint at reviewed stop approach: ' + source_id)
-            # The stop applies at the observed road mouth, not every upstream
-            # side access introduced while subdividing the same AV2 lane.
             links = movements[child['id']]
             if not links:
                 raise ValueError('Reviewed stop has no native departure movement: ' + source_id)
@@ -127,6 +116,7 @@ def compile_stops(scene, metadata, graph, evidence, xodr_path, output, signal_id
         source_approaches=sum(len(r['source_approaches']) for r in records), bindings=records,
         validation=dict(carla_native_references_match=all(r['passed'] for r in checks),
             references=checks, runtime_stop_and_conflict_response_checked=False),
-        scope='Agent-reviewed source approaches only. Original lane permissions retained, including Biking. CARLA stop triggers support Driving lanes; bicycle behavior and supplementary sign rules remain explicit pending tasks.')
+        scope='Source approaches retain lane access rules. Verify bicycle stops and supplementary signs separately from '
+              'driving-lane triggers.')
     (output / 'stop_bindings.json').write_text(json.dumps(report, indent=2) + '\n')
     return report

@@ -1,16 +1,10 @@
-"""Select complete existing road tiles touched by a reviewed geometry revision."""
+"""Select road tiles affected by geometry changes."""
 from collections import Counter
 import numpy as np
 
 
 def refresh_edge_support(terrain, previous_roads, revised_roads, tolerance_m=.002,
                          source_height_matched_vertices=False):
-    """Move road ends of existing closure quads with their identified floor.
-
-    Closure quads store two road endpoints followed by two terrain endpoints.
-    Road XY and the terrain endpoints stay fixed. Previous height identifies
-    the affected floor where bridges share the same plan-view position.
-    """
     import shapely
     from .av2_surfaces import mesh_triangles, plane_z
     points=np.asarray(terrain['seam_vertices'],dtype=float)
@@ -42,6 +36,25 @@ def refresh_edge_support(terrain, previous_roads, revised_roads, tolerance_m=.00
 
 def triangle_cells(mesh, size):
     return np.floor(np.asarray(mesh['vertices'])[mesh['faces'],:2].mean(1)/size).astype(np.int64)
+
+
+def previous_pavement_overlaps(surface, footprints, previous_z_m, tolerance_m):
+    import shapely
+    from .av2_surfaces import plane_z
+
+    footprints = np.asarray(footprints, dtype=object)
+    levels = np.asarray(previous_z_m, dtype=float)
+    sections, faces = surface.tree.query(footprints, predicate='intersects')
+    overlap = shapely.intersection(footprints[sections], surface.polys[faces])
+    areas = shapely.area(overlap)
+    interior = areas > 1e-10
+    sections, faces, areas = sections[interior], faces[interior], areas[interior]
+    if len(faces):
+        xy = shapely.get_coordinates(shapely.point_on_surface(overlap[interior]))
+        z = plane_z(surface.tri[faces], xy)
+        same_floor = (levels[sections, 0]-tolerance_m <= z) & (z <= levels[sections, 1]+tolerance_m)
+        sections, faces, areas = sections[same_floor], faces[same_floor], areas[same_floor]
+    return sections, faces, areas
 
 
 def prepare_road_patch(before, after, assets, touched_ids):
@@ -88,7 +101,6 @@ def prepare_road_patch(before, after, assets, touched_ids):
     return dict(meshes=result),report
 
 def prepare_context_patch(before, after, assets, bounds_xy_m):
-    """Select complete terrain/closure cells around a reviewed local change."""
     size = assets['surface_tile_size_m']
     if not size:
         raise ValueError('Partial replacement needs spatially tiled source assets')

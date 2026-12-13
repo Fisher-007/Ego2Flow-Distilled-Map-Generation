@@ -29,7 +29,7 @@ def main():
                 parked_context='Removable optional source-time stationary background; never baked into the map.'),
             source_actor_layers=str((a.actor_layers/key).resolve()),
             native_context_status='pending_support_and_spawn',
-            scope='Map runtime handoff preparation only; actual driving is checked separately.')
+            scope='Runtime inputs for subsequent driving checks.')
         for name,data in [('map_info',info),('candidate_routes',{key:routes[key]}),
                           ('area_index',[area]),('signal_programs',signals)]:
             (dest/(name+'.json')).write_text(json.dumps(data,separators=(',',':'))+'\n')

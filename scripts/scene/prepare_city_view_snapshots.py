@@ -1,9 +1,4 @@
-"""Align selected city views with available past object observations.
-
-Keep the Area and original view as evidence. When a camera lies outside the
-annotation time span, retrieve the nearest camera frame with preceding source
-observations and rebuild its snapshot with the existing causal replay method.
-"""
+"""Align selected city views with available past object observations."""
 import argparse
 from copy import deepcopy
 import json
@@ -42,7 +37,6 @@ def main():
                 for obj in objects:
                     if not obj['key'].startswith(prefix) or not obj['key'].endswith('.jpg'):continue
                     stamp=int(Path(obj['key']).stem)
-                    # Estimate velocity from two preceding source observations.
                     before=times[(times<=stamp)&(times>=stamp-250_000_000)]
                     if len(before)>=2:candidates.append((abs(stamp-t),stamp,obj))
                 _,stamp,obj=min(candidates,key=lambda row:row[:2])
@@ -64,8 +58,6 @@ def main():
             reports.append(row)
             if key not in outputs:outputs[key]=dict(history,frames=[])
             if not any(r['timestamp_ns']==frame['timestamp_ns'] for r in outputs[key]['frames']):outputs[key]['frames'].append(frame)
-            # The renderer's existing log/camera interface holds every selected
-            # timestamp; only the independent preparation jobs need Area paths.
             view['history_relative_path']=str(Path(log_id)/view['camera']/'history.json')
     for (log_id,camera),history in outputs.items():
         history['frames'].sort(key=lambda frame:frame['timestamp_ns'])

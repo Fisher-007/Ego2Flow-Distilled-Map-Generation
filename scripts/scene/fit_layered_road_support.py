@@ -1,8 +1,4 @@
-"""Fit local inferred road heights to source-supported crossing-level relations.
-
-Use OSQP to adjust inferred heights with source coordinates fixed. Clearance
-values are construction constraints; source layer tags specify road ordering.
-"""
+"""Fit road elevations at crossings with multiple levels."""
 import argparse
 from collections import defaultdict
 import json
@@ -16,10 +12,6 @@ from shapely.geometry import LineString,Point
 
 
 def invalidate_height_encoding(lane):
-    """Remove derived height profiles after source knots have changed.
-
-    Native compilation prioritizes these polynomials over centerline heights.
-    """
     removed = []
     for key in ('parametric_elevation_rows', 'native_height_projection'):
         if key in lane:
@@ -44,8 +36,6 @@ def fit(scene, crossings, settings):
               ({r[side] for r in crossings for side in ('a','b')} |
                {r['source_lane_id'] for r in fixed_heights}))
     active=set(nx.multi_source_dijkstra_path_length(graph,seeds,cutoff=settings['propagation_distance_m']))
-    # Adjacent lanes share the same physical carriageway, even when no legal
-    # lane-change edge is available in a particular short native section.
     edges=defaultdict(list)
     for k,l in lanes.items():
         if l.get('edge_id'):edges[l['edge_id']].append(k)
@@ -77,8 +67,6 @@ def fit(scene, crossings, settings):
             dz=v[j+1,2]-v[j,2];limit=max(settings['maximum_grade']*ds,abs(dz))
             constrain([(start+j,-1),(start+j+1,1)],-limit-dz,limit-dz)
             if ds>1e-6:objective([(start+j,-1),(start+j+1,1)],0,settings['slope_change_weight']/ds)
-        # Native interval boundaries can repeat a source station. The zero-length
-        # equality above retains both records; smooth across distinct stations.
         distinct=np.r_[0,np.flatnonzero(np.diff(ss)>1e-6)+1]
         for left,j,right in zip(distinct[:-2],distinct[1:-1],distinct[2:]):
             a,b=ss[j]-ss[left],ss[right]-ss[j]
@@ -95,7 +83,6 @@ def fit(scene, crossings, settings):
             if pairs:constrain(pairs,0,0)
             a=stations[k][-1]-stations[k][-2];b=stations[t][1]
             if min(a,b)>1e-6:
-                # Smooth longitudinal grade across source pieces and short connectors.
                 slope=[]
                 if k in editable:slope.extend([(offset[k]+len(xyz[k])-2,1/a),(offset[k]+len(xyz[k])-1,-1/a)])
                 if t in editable:slope.extend([(offset[t],-1/b),(offset[t]+1,1/b)])
@@ -139,8 +126,6 @@ def fit(scene, crossings, settings):
         pairs=[(i,v*order)for i,v in coeff(row['a'],sa)]+[(i,-v*order)for i,v in coeff(row['b'],sb)]
         if not pairs:
             deficit=row.get('minimum_separation_m',settings['road_surface_separation_m'])-row['ordered_clearance_m']
-            # OSQP can leave residuals of tens of micrometres on fixed rows;
-            # zero-coefficient constraints cannot adjust them.
             if deficit>1e-4:raise ValueError('Uneditable layer constraint needs review: '+str((row['a'],row['b'],deficit)))
             unchanged_crossings.append(dict(a=row['a'],b=row['b'],residual_m=max(0.,deficit)))
             continue
@@ -159,9 +144,6 @@ def fit(scene, crossings, settings):
         fixed_height_review.append(dict(row,station_m=station,before_z_m=before,editable=bool(pairs)))
     A=coo_matrix((vv,(rr,cc)),shape=(len(target),size)).tocsc()
     C=coo_matrix((av,(ar,ac)),shape=(len(lower),size)).tocsc()
-    # Native interval records can repeat the same source station hundreds of
-    # times. Share the correction variable at coincident stations, retaining
-    # every original point and every objective/constraint row.
     tolerance = settings.get('coincident_station_tolerance_m', 0.)
     labels = []
     variables = 0
@@ -234,7 +216,7 @@ def fit(scene, crossings, settings):
         crossings=measured,minimum_after_separation_m=min((r['after_ordered_clearance_m'] for r in measured),default=None),
         maximum_height_change_m=max((r['maximum_height_change_m']for r in changed),default=0.),
         original_AV2_XYZ_and_all_XY_preserved=True,
-        scope='Inferred source profile candidate. Native geometry, physical clearance, terrain openings, paint and actual driving must be updated and checked before use.')
+        scope='Candidate elevation profile. Update the native meshes and check clearance, terrain, paint, and driving.')
     return report
 
 

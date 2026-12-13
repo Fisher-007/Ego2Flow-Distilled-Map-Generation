@@ -50,7 +50,7 @@ def main():
             ax.add_collection(col);ax.autoscale();ax.set_aspect('equal');ax.set_title(title);ax.set_xlabel('East (m)');ax.set_ylabel('North (m)')
             fig.colorbar(col,ax=ax,label='Physical height (m)')
     a.output.mkdir(parents=True,exist_ok=True);fig.tight_layout();fig.savefig(a.output/'local_height_feedback.png',dpi=140);plt.close(fig)
-    report=dict(patches=rows,observed_AV2_meshes_exactly_retained=review['observed_AV2_meshes_exactly_retained'],scope='Physical gradient statistics; source geometry, native driving and native contact acceptance are separate.')
+    report=dict(patches=rows,observed_AV2_meshes_exactly_retained=review['observed_AV2_meshes_exactly_retained'],scope='Surface gradient statistics for comparison with source geometry and native contact measurements.')
     (a.output/'review.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report,indent=2),flush=True)
 
 

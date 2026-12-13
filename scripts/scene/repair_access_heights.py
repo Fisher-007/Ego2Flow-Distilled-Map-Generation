@@ -1,9 +1,4 @@
-"""Repair inferred group elevations after an actual grade failure.
-
-Generated XY stays unchanged. Shared inferred ports have one height; observed
-and outer ports stay fixed. A constrained height fit replaces a source-height
-parameterization that became too steep after changing XY.
-"""
+"""Adjust access road elevations to meet grade constraints."""
 import argparse,json
 from pathlib import Path
 from collections import defaultdict

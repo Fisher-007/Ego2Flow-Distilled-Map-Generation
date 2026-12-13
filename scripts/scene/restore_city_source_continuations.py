@@ -1,9 +1,4 @@
-"""Restore explicit Agent-reviewed coarse source intervals and branch paths.
-
-Only missing intervals of the original directed source network are inserted.
-Shared intervals have one owner; existing observations and inferred access
-connections are retained. Source-only paths keep their original permissions.
-"""
+"""Restore missing road segments and branches from source data."""
 import argparse,json
 from copy import deepcopy
 from collections import defaultdict
@@ -66,7 +61,8 @@ def restore(scene,conditions):
         paths.append(dict(condition_index=row['index'],from_lane=row['from_lane'],to_lane=row['to_lane'],trace=trace,permissions=row['permissions']))
     fused['lanes']=list(lanes.values())
     report=dict(conditions=conditions,inserted_lane_ids=inserted,inserted_intervals=len(inserted),reviewed_paths=len(paths),
-        added_edges=added_edges,paths=paths,scope='Original OSM/SUMO directed intervals and permissions restored only where explicitly reviewed; source geometry is not independently observed AV2 and remains subject to constrained realization.')
+        added_edges=added_edges,paths=paths,scope='Selected directed OSM and SUMO intervals with their original permissions, '
+                                                  'pending constrained generation.')
     if fused.get('source_continuation_review'):report['previous_review']=deepcopy(fused['source_continuation_review'])
     fused['source_continuation_review']=report
     if 'source_access_review'in fused:

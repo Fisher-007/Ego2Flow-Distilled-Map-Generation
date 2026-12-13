@@ -35,7 +35,6 @@ def main():
         groups[(first,second)].append(pair)
     result=[]
     for (first,second),pairs in groups.items():
-        # Match whole-lane candidates by minimum shape discrepancy.
         used_a,used_b,selected=set(),set(),[]
         for pair in sorted(pairs,key=lambda p:p["center_hausdorff_xy_m"]):
             a,b=pair["first_lane"],pair["second_lane"]
@@ -67,7 +66,8 @@ def main():
             "applied":False})
     args.output.parent.mkdir(parents=True,exist_ok=True)
     args.output.write_text(json.dumps({"cases":result,
-        "scope":"Rigid fit diagnostic using whole ordinary-lane candidates and alternate-lane checking. Physical identities still need source review; no source geometry, camera or actor was moved."},indent=2)+"\n")
+        "scope":"Candidate rigid transform fitted to whole lanes and checked on alternate lanes. Confirm lane identity "
+                "before applying it."},indent=2)+"\n")
     for row in result:
         print(row["first_log"][:8],row["reference_log"][:8],row["matched_lanes"],
               "before",row["check_before_xyz_m"],"after",row["check_after_xyz_m"],flush=True)

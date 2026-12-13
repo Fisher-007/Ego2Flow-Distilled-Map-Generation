@@ -30,7 +30,7 @@ def review(scene,xy_limit,z_limit):
             end=min(reachable,key=lambda k:distances[k])if reachable else None
             witnesses.append(dict(source_area=source,target_area=target,reachable=end is not None,path=paths[end]if end else [],source_lane_length_m=float(distances[end])if end else None))
     components=list(nx.strongly_connected_components(g));total=sum(lengths[k]for k in passenger)
-    connectivity=dict(area_count=len(area_lanes),area_candidate_counts={k:len(v)for k,v in area_lanes.items()},passenger_lanes=len(passenger),strong_components=len(components),largest_strong_component_length_fraction=max((sum(lengths[k]for k in c)for c in components),default=0)/max(total,1e-8),ordered_area_pairs=len(witnesses),reachable_pairs=sum(v['reachable']for v in witnesses),witnesses=witnesses,scope='Existence of a permitted directed passenger-lane path between each Area pair, not all-lane reachability or native driving validation.')
+    connectivity=dict(area_count=len(area_lanes),area_candidate_counts={k:len(v)for k,v in area_lanes.items()},passenger_lanes=len(passenger),strong_components=len(components),largest_strong_component_length_fraction=max((sum(lengths[k]for k in c)for c in components),default=0)/max(total,1e-8),ordered_area_pairs=len(witnesses),reachable_pairs=sum(v['reachable']for v in witnesses),witnesses=witnesses,scope='Directed passenger paths between area pairs on the source network.')
     ports=nx.Graph();joins=[]
     for k,lane in lanes.items():
         if lane.get('source')!='av2':continue
@@ -45,7 +45,7 @@ def review(scene,xy_limit,z_limit):
         if not evidence:continue
         points=[np.asarray(lanes[k]['centerline'])[0 if e==0 else -1]for k,e in component]
         conflict_components.append(dict(id='source_port_conflict_'+str(len(conflict_components)).zfill(3),ports=[dict(lane_id=k,end=e)for k,e in sorted(component)],center_local_xyz=np.mean(points,axis=0).tolist(),findings=evidence,maximum_xy_m=max(v['xy_m']for v in evidence),maximum_z_m=max(v['z_m']for v in evidence)))
-    source=dict(joins=joins,thresholds=dict(xy_m=xy_limit,z_m=z_limit),conflict_components=conflict_components,xy_p95_m=float(np.percentile([v['xy_m']for v in joins],95)),xy_max_m=max(v['xy_m']for v in joins),z_p95_m=float(np.percentile([v['z_m']for v in joins],95)),z_max_m=max(v['z_m']for v in joins),scope='Measurements only. Agent must distinguish source-version conflicts, lane-width transitions and physical branching before deciding construction conditions.')
+    source=dict(joins=joins,thresholds=dict(xy_m=xy_limit,z_m=z_limit),conflict_components=conflict_components,xy_p95_m=float(np.percentile([v['xy_m']for v in joins],95)),xy_max_m=max(v['xy_m']for v in joins),z_p95_m=float(np.percentile([v['z_m']for v in joins],95)),z_max_m=max(v['z_m']for v in joins),scope='Handoff measurements for distinguishing changes across dates, width transitions, and physical branches.')
     return connectivity,source
 
 def main():

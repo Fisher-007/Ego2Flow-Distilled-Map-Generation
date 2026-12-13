@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Configure and run the map construction workflow."""
+"""Configure and run map construction."""
 from __future__ import annotations
 
 import argparse
@@ -12,7 +12,6 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parent
-# Prefer modules from this checkout.
 sys.path.insert(0, str(ROOT))
 os.environ['PYTHONDONTWRITEBYTECODE'] = '1'
 sys.dont_write_bytecode = True
@@ -32,6 +31,9 @@ NATIVE_PATCHES = (
     'carla_saved_signal_triggers.patch',
     'carla_reviewed_signal_station.patch',
     'carla_biking_stop.patch',
+    'carla_saved_signal_identity.patch',
+    'carla_source_approach_filter.patch',
+    'carla_pedestrian_hybrid_beacon.patch',
 )
 
 
@@ -103,6 +105,15 @@ def load_config(path):
         MAP_SD_AUTOENCODER=software['scenario_dreamer_autoencoder'],
         WANDB_MODE='offline', MPLBACKEND='Agg', PYTHONDONTWRITEBYTECODE='1',
     )
+    engine = Path(software['ue_root']) / 'Engine'
+    project = Path(software['carla_root']) / 'Unreal/CarlaUE4'
+    libraries = [engine / 'Binaries/Linux', project / 'Binaries/Linux']
+    for plugin in ('Runtime/ProceduralMeshComponent', 'Runtime/PhysXVehicles', 'Experimental/GeometryProcessing'):
+        libraries.append(engine / 'Plugins' / plugin / 'Binaries/Linux')
+    libraries.extend(sorted((project / 'Plugins').glob('*/Binaries/Linux')))
+    inherited = environment.get('LD_LIBRARY_PATH', os.environ.get('LD_LIBRARY_PATH', ''))
+    environment['LD_LIBRARY_PATH'] = os.pathsep.join([*(str(path) for path in libraries),
+                                                      *filter(None, inherited.split(os.pathsep))])
     task = (f'Construct the complete declared map {name} for {source["city"]} using the supplied input. '
             f'Inspect {source["area_count"]} distinct source-supported areas and their connecting roads. '
             'Use the information graph, protected road structure, conditional structure and appearance generation, '
@@ -119,7 +130,6 @@ def load_config(path):
 
 
 def doctor(config, *, check_api_key=True, native_ready=True):
-    """Check the installed interfaces without loading generator weights."""
     failures = []
     try:
         check_adapter(config.get('dynamic_policy'))
@@ -192,12 +202,11 @@ def doctor(config, *, check_api_key=True, native_ready=True):
     for item in failures:
         print('MISSING: ' + item, flush=True)
     if not failures:
-        print('Environment checks passed. Model generation and native map quality are checked during construction.', flush=True)
+        print('Environment checks passed.', flush=True)
     return not failures
 
 
 def prepare_native(config):
-    """Install native adapters into the user-supplied dedicated CARLA source build."""
     carla = Path(config['carla_root'])
     resource = config['resources']['map']
     output = carla / 'map_builder_setup_logs'
@@ -239,7 +248,6 @@ def initialize(config):
     if workspace.exists():
         raise ValueError(f'Uninitialized workspace already exists at {workspace}; choose a new output directory')
     workspace.mkdir()
-    # Copy source directories into the run workspace.
     for name in ('map_generation', 'map_testing', 'scripts', 'native', 'examples'):
         shutil.copytree(ROOT / name, workspace / name, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
     for name in ('workflows', 'scene'):

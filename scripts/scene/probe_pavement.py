@@ -40,8 +40,6 @@ def main():
         grid = np.array([(x, y) for x in np.arange(xmin + .1, xmax, .5)
                          for y in np.arange(ymin + .1, ymax, .5)]).reshape(-1, 2)
         grid = grid[shapely.contains_xy(poly, grid[:, 0], grid[:, 1])]
-        # At least one interior sample per exported triangle also covers
-        # centimetre-wide omissions missed by a regular XY grid.
         xy = np.unique(np.concatenate((grid, tri[:, :, :2].mean(axis=1))), axis=0)
         heights = query_surface(tri, xy)
         for point, expected in zip(xy, heights):
@@ -60,7 +58,7 @@ def main():
         'max_abs_error_m': max(errors) if errors else None,
         'passed': bool(rows) and set(checked) == ids and all(r['passed'] for r in rows),
         'method': '0.5 m interior grid plus every exported triangle centroid; first blocking SensorTrace hit, Roads label and 2 mm height tolerance.',
-        'scope': 'New patch physical surfaces only; not full-region drivability, wheel-contact testing or visual fidelity.',
+        'scope': 'Physical surface measurements within the new patch.',
         'samples': rows}
     a.output.parent.mkdir(parents=True, exist_ok=True)
     a.output.write_text(json.dumps(result, indent=2, allow_nan=False) + '\n')

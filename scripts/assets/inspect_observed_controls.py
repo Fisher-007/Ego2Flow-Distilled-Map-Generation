@@ -1,4 +1,4 @@
-"""Retrieve calibrated source views of annotated controls for agent review."""
+"""Retrieve calibrated views of traffic controls."""
 import argparse,json
 from pathlib import Path
 import cv2
@@ -53,7 +53,7 @@ def inspect_controls(scene, log_dir, output):
             'city_rotation':map_rotation.tolist(),'views':selected,
             'source_position_local_xyz_m':pos.tolist(),'source_city_rotation':rotation.tolist(),
             'log_registration':registration})
-    save(a.output/'controls.json',{'log_id':a.log_dir.name,'controls':results,'scope':'Retrieved observed control cuboids and images. Annotation category and nearby lanes do not by themselves establish the controlled approach or sign-face direction.'})
+    save(a.output/'controls.json',{'log_id':a.log_dir.name,'controls':results,'scope':'Annotated controls and source views. Check the approach lane and sign orientation against the images.'})
     return results
 
 

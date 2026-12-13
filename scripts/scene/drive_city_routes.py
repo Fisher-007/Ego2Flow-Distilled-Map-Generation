@@ -9,8 +9,21 @@ import sys
 import time
 
 
+def route_vehicle_blueprint(source):
+    if source.get('vehicle_blueprint'):
+        return source['vehicle_blueprint']
+    return {
+        'bus': 'vehicle.mitsubishi.fusorosa',
+        'bicycle': 'vehicle.diamondback.century',
+        'motorcycle': 'vehicle.yamaha.yzf',
+        'delivery': 'vehicle.mercedes.sprinter',
+        'truck': 'vehicle.carlamotors.european_hgv',
+        'emergency': 'vehicle.ford.ambulance',
+        'taxi': 'vehicle.ford.crown',
+    }.get(source.get('mode', 'passenger'), 'vehicle.tesla.model3')
+
+
 def driving_plans(directory, route_names=None):
-    """Select native plans without depending on a particular city's filename."""
     rows = []
     for path in sorted(directory.glob('*.json')):
         if route_names and path.stem not in route_names:
@@ -70,7 +83,6 @@ def main():
                         break
                     except RuntimeError:time.sleep(1.)
                 else:raise TimeoutError('Owned world did not start within 3600 seconds')
-                # Retrieve OpenDRIVE once for the loaded map.
                 execute(a,carla)
             finally:stop_server(server)
     else:execute(a,carla)
@@ -103,7 +115,6 @@ def prepare_runtime(a,carla):
 
 
 def execute(a,carla,runtime=None):
-    """Run a route group, optionally reusing the same loaded-world queries."""
     plans=driving_plans(a.plans,a.route_names)
     from scripts.scene.check_multilane_runtime import drive
     runtime=prepare_runtime(a,carla)if runtime is None else runtime
@@ -112,8 +123,6 @@ def execute(a,carla,runtime=None):
     a.output.mkdir(parents=True,exist_ok=True)
     if runtime['signal_review'] is not None:
         (a.output/'signals.json').write_text(json.dumps(runtime['signal_review'],indent=2)+'\n')
-    # Native light geometry is fixed throughout this loaded world. Reuse its
-    # actual affected waypoints across routes; signal states remain live.
     results=[];signal_waypoints=runtime['signal_waypoints']
     for path,data in plans:
         points=data['native_plan']
@@ -121,7 +130,8 @@ def execute(a,carla,runtime=None):
         case=dict(name=data['source']['area_id'],start=triple(points[0]),goal=triple(points[-1]),
             native_plan=points,source_route=data['source']['route'],
             speed_kmh=a.speed_kmh,base_min_distance=a.base_min_distance_m,distance_ratio=a.distance_ratio,
-            vehicle_blueprint=data['source'].get('vehicle_blueprint','vehicle.tesla.model3'))
+            source_vehicle_class=data['source'].get('mode','passenger'),
+            vehicle_blueprint=route_vehicle_blueprint(data['source']))
         if data.get('directed_station_conditions'):case['directed_station_conditions']=data['directed_station_conditions']
         if a.video_ffmpeg:case['video_ffmpeg']=a.video_ffmpeg
         if getattr(a,'no_rendering',False):case['no_rendering']=True

@@ -23,9 +23,6 @@ def resolve(scene,original,current,conditions):
                 if ref.get('observation_source'):logs.add(ref['observation_source'])
                 else:logs.update(x['source']for x in by[ref['lane_id']].get('source_observations',[]))
             if 'retire_boundary_ids' in selection:
-                # Fused lanes retain several source observations. An explicit
-                # boundary decision selects the displayed geometry even when
-                # both epochs occur in that lane's provenance list.
                 remove=row['id'] in selection['retire_boundary_ids']
             else:
                 remove=any(k in source for k in selection['retire_source_logs']for source in logs)and not any(k in source for k in selection['keep_source_logs']for source in logs)
@@ -33,7 +30,6 @@ def resolve(scene,original,current,conditions):
             (retired if remove else retained).setdefault(color,[]).append(footprint)
             rows.append(dict(boundary_id=row['id'],source_sides=row['sources'],source_maps=sorted(logs),retire_display=remove,selected_paint_area_m2=footprint.area))
         for color,parts in retired.items():
-            # Retain source-owner paint in overlapping footprints.
             target=shapely.union_all(parts);keep=shapely.union_all(retained.get(color,[]))
             domains.setdefault(color,[]).append(target.difference(keep))
         decisions.append(dict(condition=selection,boundaries=rows))
@@ -49,7 +45,7 @@ def resolve(scene,original,current,conditions):
         combined=np.concatenate([tri[~touched],retained_fragments]);assert np.array_equal(combined[:int((~touched).sum())],tri[~touched])
         output.append(dict(mesh,id=mesh['id']+conditions.get('mesh_suffix','_owner'),vertices=combined.reshape(-1,3).tolist(),faces=np.arange(combined.size//3).reshape(-1,3).tolist()))
         checks.append(dict(source_mesh=mesh['id'],original_triangles=len(tri),untouched_triangles=int((~touched).sum()),retired_touched_triangles=int(touched.sum()),retained_boundary_fragments=len(retained_fragments),removed_paint_area_m2=float(removed),unselected_triangles_exact=True,retirement_domain=shapely.to_geojson(domain)))
-    return dict(meshes=output,report=dict(decisions=decisions,checks=checks,source_lane_geometry_modified=False,navigation_modified=False,road_support_modified=False,phase='Original installed retained-owner phases unchanged; no full repaint or automatic geometric merge.',scope='Only explicitly selected current mesh and source/epoch paint footprints retired; raw original observations and all prior failures remain.'))
+    return dict(meshes=output,report=dict(decisions=decisions,checks=checks,source_lane_geometry_modified=False,navigation_modified=False,road_support_modified=False,phase='Original installed retained-owner phases unchanged; no full repaint or automatic geometric merge.',scope='Selected paint footprints removed from the current mesh. Original observations and findings remain available.'))
 
 
 def main():

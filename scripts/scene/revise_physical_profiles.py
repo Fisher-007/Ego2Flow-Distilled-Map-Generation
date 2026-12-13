@@ -1,9 +1,4 @@
-"""Refresh changed source profiles and reopen their dependent shared surfaces.
-
-Retain observed AV2 meshes and unrelated compiled geometry. Shared inferred
-patches depending on changed sources are reopened from their recorded parents,
-then passed to the existing source-connected physical-ground builder.
-"""
+"""Refresh changed source profiles and reopen their dependent shared surfaces."""
 import argparse
 from collections import defaultdict
 import json
@@ -19,9 +14,6 @@ from map_generation.mesh_geometry import spatial_union
 
 
 def native_height_delta(old,new):
-    # At steep short connectors, native resampling can exchange the two
-    # cross-section endpoints. Match their positions, retaining the previous
-    # physical footprint and triangulation while transferring only height.
     a,b=np.asarray(old['vertices'],float),np.asarray(new['vertices'],float)
     distance,indices=cKDTree(b[:,:2]).query(a[:,:2])
     reverse=cKDTree(a[:,:2]).query(b[:,:2])[0]
@@ -33,9 +25,6 @@ def native_height_delta(old,new):
 
 
 def closure_height_delta(mesh,previous,revised):
-    # Closure numbering depends on the set of tiny uncovered cap fragments.
-    # Its stable identity is the two source parents. Transfer their endpoint
-    # height changes over the same cap triangulation used by the compiler.
     caps=[];deltas=[];errors=[]
     for side,index in [('from',-1),('to',0)]:
         old=previous[mesh[side+'_mesh_id']];new=revised[old['id']]
@@ -51,7 +40,6 @@ def closure_height_delta(mesh,previous,revised):
 
 
 def reopened_selections(previous, reopened, revision):
-    """Rebuild active patches from retained footprints and source-parent layer membership."""
     reviews={r['id']:r for r in previous.get('shared_inferred_ground',[])}
     old={m['id']:m for m in previous['meshes']}
     available={m['id']for m in reopened['meshes']}
@@ -66,7 +54,6 @@ def reopened_selections(previous, reopened, revision):
     selections=[]
     for item in revision['reopened_shared_surfaces']:
         mesh=old[item['id']]
-        # Rebuild active patch coverage from surviving faces after contact revisions.
         patch_tri=mesh_triangles(mesh)
         domain=spatial_union(shapely.polygons(patch_tri[:,:,:2]),grid_size=1e-7)
         ids=parents(mesh['id'])&available
@@ -75,8 +62,6 @@ def reopened_selections(previous, reopened, revision):
             observed=fine[i]
             if observed['id']in explicit:
                 ids.add(observed['id']);continue
-            # Observed roads at the same XY can be an independent bridge.
-            # Recover only an existing co-height contact of the active patch.
             tri=mesh_triangles(observed);points=np.asarray(mesh['vertices'])
             observed_tree=shapely.STRtree(shapely.polygons(tri[:,:,:2]))
             hits=observed_tree.query(shapely.points(points[:,:2]),predicate='dwithin',distance=1e-6)

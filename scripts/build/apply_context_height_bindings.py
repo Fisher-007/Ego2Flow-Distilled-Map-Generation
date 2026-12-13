@@ -78,7 +78,8 @@ def configure(map_path, bindings_path, output):
         raise RuntimeError('Could not save current source context height bindings')
     report = dict(map=map_path, bindings=bindings_path, buildings=buildings, canopy=canopy,
         saved=True, passed=True,
-        scope='Recorded inferred vertical support realized; native source XY, identities, materials and source crown tops retained. Source signs/heads are installed separately from bound conditions; visual and driving review remain pending.')
+        scope='Estimated support elevations with fixed XY, materials, and crown tops. Install signs and signal heads '
+              'separately before visual and driving checks.')
     Path(output).write_text(json.dumps(report, indent=2) + '\n')
 
 
@@ -130,7 +131,7 @@ def verify_saved(map_path, report_path, output):
     report = dict(map=map_path, saved_report=report_path, read_only=True,
                   buildings=len(data['buildings']), canopy=len(data['canopy']),
                   max_canopy_bound_error_m=max_canopy_error, errors=errors,
-                  passed=not errors, scope='Independent saved native context transforms and support bounds; visual and driving review remain separate.')
+                  passed=not errors, scope='Context transforms and support bounds after reloading the map.')
     Path(output).write_text(json.dumps(report,indent=2)+'\n')
     if errors:
         raise RuntimeError('Saved native context differs from recorded support binding')

@@ -1,4 +1,4 @@
-"""Keep source pedestrian crossings through graph selection and native paint."""
+"""Prepare pedestrian crossing geometry and markings from the graph."""
 import argparse
 import json
 from pathlib import Path

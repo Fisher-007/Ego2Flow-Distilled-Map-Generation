@@ -7,7 +7,6 @@ import numpy as np
 
 
 def compilation_neighbors(scene):
-    """Collect all source-observed lateral neighbors, including compiler subdivisions."""
     from scripts.scene.review_native_lateral import source_candidates
     candidates={}
     for fraction in [.25,.5,.75]:
@@ -74,16 +73,10 @@ def review(scene,mapping,lateral):
         candidate_checks_covered=sum(r['source_lane'] in covered and r['source_neighbor'] in covered for r in lateral['candidates']),
         grouped_chain_counts=dict(Counter(len(g['chain_ids']) for g in groups)),chains=chains,groups=groups,
         neighbor_chain_edges=[list(edge) for edge in neighbors.edges],
-        scope='Source-only corridor organization, not native compilation. Side accesses and differing endpoints remain explicit for common cross-section cutting.')
+        scope='Source corridors with side entrances and distinct endpoints for cross-section cuts.')
 
 
 def resolve_longitudinal_branches(report, scene, mapping, group_ids=None, require_common_endpoints=True):
-    """Select compatible cross sections across lateral source branches.
-
-    Rank lateral paths by common source length and lane count. Set
-    require_common_endpoints=False for packing with endpoint-container
-    normalization; the packer checks complete topology and retained terminals.
-    """
     from map_generation.lane_chains import concatenate_lanes
     from map_generation.lane_sections import common_source_interval
     from map_generation.road_builder import fit_lane, arc_station_to_chord

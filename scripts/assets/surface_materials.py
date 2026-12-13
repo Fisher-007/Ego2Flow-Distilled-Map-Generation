@@ -3,6 +3,22 @@ import json
 from pathlib import Path
 
 
+def road_families(specs):
+    defaults = [key for key, spec in specs.items() if spec.get('surface_role') == 'road']
+    if len(defaults) > 1:
+        raise ValueError('Select one default road surface')
+    default = defaults[0] if defaults else ('road_surface' if 'road_surface' in specs else 'asphalt')
+    if default not in specs:
+        raise ValueError('Select the default material with surface_role: road')
+    meshes = {}
+    for key, spec in specs.items():
+        for name in spec.get('road_meshes', []):
+            if name in meshes:
+                raise ValueError('Multiple road materials for mesh ' + name)
+            meshes[name] = key
+    return default, meshes
+
+
 def link(edit, source, output_name, target, input_name):
     if not edit.connect_material_expressions(source, output_name, target, input_name):
         raise RuntimeError('Material pin connection failed: '+source.get_class().get_name()+' -> '+target.get_class().get_name()+':'+input_name)
@@ -10,13 +26,11 @@ def link(edit, source, output_name, target, input_name):
 
 
 def configure_ground(unreal, component, package, root, grass_texture='T_Grass01_d', grass_gain=1., asphalt_texture=None, asphalt_period_m=3., asphalt_gain=.35, grass_period_m=3., concrete_texture=None, concrete_period_m=3., asphalt_desaturate=True, concrete_gain=1.):
-    # Combine the grass texture with the inferred sidewalk mask.
     lib=unreal.EditorAssetLibrary
     edit=unreal.MaterialEditingLibrary;tools=unreal.AssetToolsHelpers.get_asset_tools()
     mask_spec=json.loads((root/'ground_mask.json').read_text())
     task=unreal.AssetImportTask();task.filename=str(root/'ground_mask.png');task.destination_path=package+'/Appearance/Context';task.automated=True;task.replace_existing=True;task.save=True
     tools.import_asset_tasks([task]);mask_tex=lib.load_asset(task.imported_object_paths[0]);mask_tex.set_editor_property('srgb',False)
-    # Use ordinary linear samplers for world-space masks at every resolution.
     mask_tex.set_editor_property('virtual_texture_streaming',False)
     lib.save_loaded_asset(mask_tex,only_if_is_dirty=False)
     path=package+'/Appearance/Context/observed_streetside'
@@ -41,7 +55,6 @@ def configure_ground(unreal, component, package, root, grass_texture='T_Grass01_
         concrete_value=node(unreal.MaterialExpressionMultiply)
         concrete_value.set_editor_property('const_b',float(concrete_gain))
         link(edit,concrete,'RGB',concrete_value,'A');concrete_channel=''
-    # World XY uses centimeters and mirrored northing, matching raster rows.
     lower,upper=mask_spec['lower'],mask_spec['upper'];width=upper[0]-lower[0];height=upper[1]-lower[1]
     uv_scale=node(unreal.MaterialExpressionConstant2Vector);uv_scale.set_editor_property('r',1/(100*width));uv_scale.set_editor_property('g',1/(100*height))
     mul=node(unreal.MaterialExpressionMultiply);connect(xy,mul,'A');connect(uv_scale,mul,'B')
@@ -61,7 +74,6 @@ def configure_ground(unreal, component, package, root, grass_texture='T_Grass01_
         link(edit,gray,'' if asphalt_desaturate else 'RGB',tone,'A')
         final=node(unreal.MaterialExpressionLinearInterpolate);connect(blend,final,'A');connect(tone,final,'B');link(edit,parking_mask,'R',final,'Alpha');blend=final
         mask_spec['parking']=json.loads((root/'parking.json').read_text())
-    # Retain local land-cover resolution over the city background mask.
     patches_file=root/'reviewed_patches.json'
     if patches_file.exists():
         patch_reports=[]

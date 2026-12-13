@@ -1,4 +1,4 @@
-"""Inspect actual ground slopes and compare retained diagnostic positions."""
+"""Compare ground slopes at selected locations."""
 from pathlib import Path
 import orjson,json,numpy as np,shapely
 import matplotlib;matplotlib.use('Agg')

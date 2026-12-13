@@ -1,9 +1,4 @@
-"""Prepare camera-time AV2 actor snapshots from causal history.
-
-Two preceding annotation frames supplement the supplied history when available.
-Optional future annotations are written separately for alignment analysis.
-"""
-
+"""Prepare camera-time AV2 actor snapshots from causal history."""
 import argparse
 from copy import deepcopy
 from collections import Counter, defaultdict
@@ -30,7 +25,6 @@ def wrapped(angle):
 
 
 def carla_pose(position, rotation):
-    """Box center and body orientation: flip world AND object handedness."""
     r = FLIP @ np.asarray(rotation) @ FLIP
     return {"center_xyz_m": (FLIP @ np.asarray(position)).tolist(),
             "rotation_matrix": r.tolist(),
@@ -40,7 +34,6 @@ def carla_pose(position, rotation):
 
 
 def register_state(row, registration):
-    """Transform a completed source-frame estimate, including its velocity."""
     from map_generation.coordinates import register_local_pose
     row = deepcopy(row)
     position, rotation = register_local_pose(row['position_local_xyz_m'], row['city_rotation'], registration)
@@ -58,7 +51,6 @@ def register_state(row, registration):
 
 
 def register_replay(data, registration):
-    """Register a snapshot/history once, keeping timestamps and sensor extrinsics."""
     if registration is None or data.get('log_registration') == registration:
         return data
     if data.get('log_registration') is not None:
@@ -94,11 +86,10 @@ def image_box(position, rotation, dimensions, camera, origin):
         return None
     return {"xyxy_px": [*lo.tolist(), *hi.tolist()],
             "clipped_box_area_px": float(np.prod(hi - lo)),
-            "scope": "Projected 3D box envelope; image occlusion is not tested."}
+            "scope": "Projected 3D bounding box before occlusion checks."}
 
 
 def snapshot(rows, timestamp, max_velocity_gap_s=.25):
-    """Use actors in the latest observed frame, with past-only CV + yaw rate."""
     preceding = [row for row in rows if row["timestamp_ns"] <= timestamp]
     if not preceding:
         return {"timestamp_ns": timestamp, "actors": [], "annotation_timestamp_ns": None}
@@ -111,7 +102,7 @@ def snapshot(rows, timestamp, max_velocity_gap_s=.25):
         records.sort(key=lambda r: r["timestamp_ns"])
         current = records[-1]
         if current["timestamp_ns"] != latest:
-            continue  # The latest observation defines active tracks.
+            continue
         velocity = np.zeros(3)
         yaw_rate = 0.
         velocity_times = [latest]
@@ -143,7 +134,6 @@ def snapshot(rows, timestamp, max_velocity_gap_s=.25):
 
 
 def preceding_context(log_dir, history_start, origin):
-    """Initialize the first history image from observations strictly before it."""
     import pandas as pd
     from av2.structures.cuboid import CuboidList
     from av2.utils.io import read_city_SE3_ego
@@ -178,7 +168,7 @@ def build(reference, output, log_dir=None):
             raise ValueError("Initialization log differs from the paired reference")
         prefix, prefix_times = preceding_context(log_dir, history["ego"][0]["timestamp_ns"], origin)
     input_actors = prefix + history["actors"]
-    initialization = {"scope": "Past-only actor context preceding the requested history; not extra model image frames.",
+    initialization = {"scope": "Earlier actor observations for estimating the initial state.",
         "source_log": str(log_dir) if log_dir is not None else None,
         "source_timestamps_ns": prefix_times, "actors": prefix}
     save(output / "history_initialization.json", initialization)
@@ -188,7 +178,7 @@ def build(reference, output, log_dir=None):
         local = np.asarray(actor["position_local_xyz_m"])
         actor["position_anchor_ego_xyz_m"] = ((local + origin - ego[:3, 3]) @ ego[:3, :3]).tolist()
         actor["front_camera_box"] = image_box(local, actor["city_rotation"], actor["dimensions_lwh_m"], camera, origin)
-    save(output / "anchor_snapshot.json", {"scope": "Causal camera-time estimates from preceding annotations; not exact observed camera-time truth.",
+    save(output / "anchor_snapshot.json", {"scope": "Causal estimates of camera-time poses from preceding annotations.",
         "map_id": manifest["map_id"], "log_id": manifest["log_id"], **anchor})
 
     if log_dir is not None:
@@ -198,20 +188,19 @@ def build(reference, output, log_dir=None):
         camera_times = [timestamp]
     frames = [snapshot(input_actors, t) for t in camera_times]
     poses = {row["timestamp_ns"]: row for row in history["ego"]}
-    save(output / "history_replay.json", {"scope": "Only observed input history; snapshots use observations at or before each camera frame.",
+    save(output / "history_replay.json", {"scope": "History snapshots use observations available at each camera timestamp.",
         "anchor_timestamp_ns": timestamp, "frames": [dict(f, ego=poses[f["timestamp_ns"]]) for f in frames],
         "initialization_source_timestamps_ns": prefix_times,
         "ego_SE3_camera_cv": camera["ego_SE3_camera_cv"], "K_av2": camera["K_av2"],
         "origin_city_xyz": origin.tolist(), "target_width_height": camera["target_width_height"]})
 
-    # Separate diagnostic: these later labels do not alter either file above.
     future = json.loads((reference / "reference_future.json").read_text())
     offline_rows = []
     next_by_track = {}
     for row in sorted(future["actors"], key=lambda r: r["timestamp_ns"]):
         next_by_track.setdefault(row["track_uuid"], row)
         offline_rows.append(dict(row, carla_box_pose=carla_pose(row["position_local_xyz_m"], row["city_rotation"])))
-    save(output / "offline_future_tracks.json", {"scope": "Recorded future for offline scoring/world replay only; never a planner input.",
+    save(output / "offline_future_tracks.json", {"scope": "Recorded future reserved for offline scoring and world replay.",
          "anchor_timestamp_ns": timestamp, "ego": future["ego"], "actors": offline_rows})
     diagnostics = []
     for actor in anchor["actors"]:
@@ -225,7 +214,7 @@ def build(reference, output, log_dir=None):
             "bracketing_timestamps_ns": [actor["source_timestamp_ns"], later["timestamp_ns"]],
             "hold_vs_offline_linear_interpolation_m": float(np.linalg.norm(held - interpolated)),
             "causal_vs_offline_linear_interpolation_m": float(np.linalg.norm(np.asarray(actor["position_local_xyz_m"]) - interpolated))})
-    save(output / "alignment_diagnostic.json", {"scope": "Offline bracketing-label interpolation is a synchronization diagnostic, not observed camera-time ground truth or planner validation.", "actors": diagnostics})
+    save(output / "alignment_diagnostic.json", {"scope": "Synchronization diagnostic using interpolation between adjacent annotations.", "actors": diagnostics})
 
     visible = sorted([a for a in anchor["actors"] if a["front_camera_box"]], key=lambda a: -a["front_camera_box"]["clipped_box_area_px"])
     motions = [a["causal_alignment_displacement_m"] for a in anchor["actors"]]
@@ -244,12 +233,12 @@ def build(reference, output, log_dir=None):
         "anchor_alignment_displacement_m": {"mean": float(np.mean(motions)), "max": float(max(motions))},
         "offline_future_objects": len(offline_rows), "offline_alignment_track_count": len(diagnostics),
         "most_prominent_front_boxes": [{k: a[k] for k in ("track_uuid", "category", "dimensions_lwh_m", "position_anchor_ego_xyz_m", "velocity_local_xyz_mps", "causal_alignment_displacement_m", "front_camera_box")} for a in visible[:12]],
-        "traffic_lights": {"source_state": "unknown", "matched_to_carla": False, "reason": "Existing record has no verified ego-facing lamp phase; cuboid annotations do not provide it."},
+        "traffic_lights": {"source_state": "unknown", "matched_to_carla": False, "reason": "The recorded boxes lack signal phase information for the ego approach."},
         "checks": checks, "passed": all(checks.values()),
-        "limitations": ["Constant-velocity/yaw extrapolation spans the observed annotation-to-camera delay; annotation noise and acceleration remain.",
-                        "Projected cuboid visibility excludes neither occlusion nor truncation; source dimensions are preserved separately from CARLA blueprint dimensions.",
-                        "CPU preparation does not validate actor placement, road contact, CARLA rendering, or visual planning.",
-                        "The recorded future is not a model input; reference ego replay is not a planner prediction."]}
+        "limitations": ["Constant velocity and yaw rate approximate motion between annotation and exposure.",
+                        "Projected boxes may be occluded or truncated. Source and blueprint dimensions are recorded separately.",
+                        "Check placement, road contact, rendering, and planning in CARLA after preparation.",
+                        "Future observations are reserved for evaluation. Ego replay follows the reference trajectory."]}
     save(output / "report.json", report)
     return report
 

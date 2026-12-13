@@ -114,7 +114,7 @@ def realize(scene, roads, selection):
         transition_area_grade_over20_m2=float(area[grade>.2].sum()),
         transition_area_grade_over40_m2=float(area[grade>.4].sum()),
         shared_ground_review=reviews, native_and_driving_status="pending",
-        scope="Explicit source-period physical ownership and finite inferred connector. Exact source stripe and retained fixed supports; not all original physical representations unchanged.")
+        scope="Source-period pavement with an inferred connector, the observed stripe, and fixed supports.")
     result.setdefault("source_epoch_contact_reviews", []).append(report)
     return result, report
 

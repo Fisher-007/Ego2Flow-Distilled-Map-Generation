@@ -45,7 +45,6 @@ def project(condition,raw,limit=.2,movement_limit=3.,restore_feasibility=False,v
         ident=root((row['lane_id'],row['end']))
         if ident in fixed and np.linalg.norm(fixed[ident][0]-point)>.01:raise ValueError('Conflicting measured boundary positions')
         fixed[ident]=(point,direction)
-    # Unconnected outer source ports are fixed as well.
     joined={(r['lane_id'],r['end']) for r in condition['boundaries']}
     for port in ports:
         if port not in joined:
@@ -133,7 +132,6 @@ def project(condition,raw,limit=.2,movement_limit=3.,restore_feasibility=False,v
     obstacles=obstacle_shapes(condition);has_clearance=bool(obstacles)
     clearance=float(condition.get('physical_clearance',{}).get('clearance_m',0.))
     clearance_start=(6 if restore_feasibility else 2)*len(keys)*len(u)
-    # Apply selected forward-progress constraints to inferred paths.
     directed_progress=condition.get('directed_progress',{})
     progress_axes={key:unit(np.asarray(row['axis_xy'],dtype=float)) for key,row in directed_progress.items()}
     progress_start=clearance_start+(len(keys)*len(u) if has_clearance else 0)
@@ -156,7 +154,6 @@ def project(condition,raw,limit=.2,movement_limit=3.,restore_feasibility=False,v
         curvature_limit=threshold[:,None]
         if width_aware_curvature:
             widths=np.asarray([np.interp(u,[0,1],lanes[key]['end_widths_m'])for key in keys])
-            # Bound inner-offset curvature while retaining source widths.
             curvature_limit=np.minimum(curvature_limit,1.9/widths)
         values=[(curvature_limit-k).ravel(),(speed/np.maximum(lengths[:,None],1e-6)-.2).ravel()]
         if restore_feasibility:
@@ -171,7 +168,6 @@ def project(condition,raw,limit=.2,movement_limit=3.,restore_feasibility=False,v
         values=constraints(x)
         if not compact_solver_constraints:return values
         count=len(keys);samples=len(u)
-        # Use per-path minima to represent all sampled inequalities with a smaller Jacobian.
         compact=[values[:count*samples].reshape(count,samples).min(axis=1),
                  values[count*samples:2*count*samples].reshape(count,samples).min(axis=1)]
         if restore_feasibility:
@@ -184,14 +180,11 @@ def project(condition,raw,limit=.2,movement_limit=3.,restore_feasibility=False,v
     if restore_feasibility and initial_paths is None:
         low=np.array([b[0] for b in bounds]);high=np.array([b[1] for b in bounds])
         initial=np.clip(initial,low+1e-8,high-1e-8)
-        # Recover a bounded feasible starting shape after a failed constrained
-        # solve; final acceptance still uses the original hard constraints.
         reference=initial.copy()
         def residual(x):
             return np.r_[np.minimum(constraints(x),0)*100.,(x-reference)*.001]
         sparse_options={}
         if sparse_feasibility:
-            # Use the path constraints' sparse dependency on shared ports and interior variables.
             count=len(keys);samples=len(u);constraint_count=len(constraints(initial))
             row_indices=[];column_indices=[]
             for index,key in enumerate(keys):
@@ -233,7 +226,6 @@ def project(condition,raw,limit=.2,movement_limit=3.,restore_feasibility=False,v
     penalty_rounds=[]
     pathwise_rounds=[]
     if pathwise_feasibility_polish:
-        # Refine individual path interiors with shared ports fixed.
         if initial_paths is None:raise ValueError('Pathwise polish requires an actual saved curve state')
         current=initial.copy();count=len(keys);samples=len(u);all_success=True;iterations=0
         for index,key in enumerate(keys):
@@ -257,7 +249,6 @@ def project(condition,raw,limit=.2,movement_limit=3.,restore_feasibility=False,v
             message='Fixed shared-port path-local constrained correction; full sampled feasibility '+str(margin),
             nit=iterations,fun=objective(current))
     elif sparse_penalty_projection:
-        # Find feasible starts with bounded sparse least squares and increasing inequality penalties.
         count=len(keys);samples=len(u);nc=len(constraints(initial))
         ri=[];ci=[]
         for index,key in enumerate(keys):
@@ -282,7 +273,6 @@ def project(condition,raw,limit=.2,movement_limit=3.,restore_feasibility=False,v
                 xy=evaluate(x)[0][0]
                 return np.r_[np.minimum(constraints(x)-1e-5,0)*weight,
                     ((xy-target_array)/norm).ravel(),(np.sqrt(.1)*(xy-source_array)/norm).ravel()]
-            # Optimize local displacements to decouple solver tolerances from city-coordinate magnitude.
             center=current.copy()
             answer=least_squares(lambda delta:penalty_residual(center+delta),np.zeros_like(center),
                 bounds=(low-center,high-center),jac_sparsity=pattern,x_scale='jac',
@@ -300,7 +290,6 @@ def project(condition,raw,limit=.2,movement_limit=3.,restore_feasibility=False,v
             message=str(answer.message)+('; full sampled inequalities feasible'if margin>=-1e-7 else '; full sampled inequalities require feedback'),
             nit=total,fun=objective(current))
     elif adaptive_constraint_generation:
-        # Keep active samples fixed within each solve, then add violated dense extrema.
         count=len(keys);samples=len(u);indices=np.arange(len(constraints(initial)))
         series=[indices[:count*samples].reshape(count,samples),
                 indices[count*samples:2*count*samples].reshape(count,samples)]

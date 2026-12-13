@@ -69,7 +69,7 @@ def inspect(meshes, mapping, selected_mesh_ids, selected_source_ids=(), road_ids
                 same_source_unselected_meshes=same_source,
                 derived_closure_dependencies=closures,
                 adjacent_native_source_intervals=adjacency,
-                scope="Explicit parent/source lineage and consecutive mapped intervals only; no XY ownership inference or map modification.")
+                scope="Dependencies from recorded parent links, source identities, and consecutive intervals.")
 
 
 def main():

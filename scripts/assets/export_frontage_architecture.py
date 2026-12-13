@@ -38,7 +38,6 @@ def main():
                 reason='Numerically zero source footprint; no solid architectural mass can be formed'))
             continue
         if b.get('solid_parts') or b.get('source_mesh'):
-            # Retain source openings when adding facade details.
             vertices=[];faces=[];mats=[]
             if b.get('source_mesh'):
                 source=b['source_mesh']
@@ -73,8 +72,6 @@ def main():
         obj.name=mesh_prefix+'_'+str(index)
         vertices=[list(v.co) for v in obj.data.vertices];faces=[list(f.vertices) for f in obj.data.polygons]
         mats=[1 if abs(f.normal.z)>.5 else 0 for f in obj.data.polygons]
-        # Remove the flat roof for a low hip; a clipped distance-to-eave profile
-        # follows concave footprints too, without an arbitrary centroid fan.
         if style['roof'] in ('low_hip', 'gable'):
             keep=[i for i,f in enumerate(obj.data.polygons) if not (f.normal.z>.5)]
             faces=[faces[i] for i in keep];mats=[mats[i] for i in keep]
@@ -114,7 +111,6 @@ def main():
             for tri in triangles:
                 points=[np.asarray(flat[i]) for i in tri]
                 if style['roof']=='gable':
-                    # Split planar roof sides at the ridge before triangulation.
                     for side in (-1,1):
                         part=gable_half(points,side)
                         for j in range(1,len(part)-1):
@@ -122,8 +118,6 @@ def main():
                             faces.append([offset,offset+1,offset+2]);mats.append(1)
                 else:subdivide(np.asarray(points))
             if style['roof']=='gable':
-                # Gable end walls follow the same clipped roof field. The
-                # source footprint and maximum roof Z remain unchanged.
                 for loop in loops:
                     for start_xy,end_xy in zip(loop,loop[1:]+loop[:1]):
                         count=max(1,int(np.ceil(np.linalg.norm(np.asarray(end_xy)-start_xy)/2.)))
@@ -169,8 +163,6 @@ def main():
                 if pier_spacing>0:
                     for u in np.arange(pier_spacing/2,length,pier_spacing):
                         facade['piers'].append(dict(u_m=float(u),width_m=style.get('vertical_pier_width_m',.18)))
-                # A restrained base band and sill line break repeated full-wall
-                # textures. Foundation extends below the final sampled surface.
                 rect(0,length,b['base_z_m'],ground+.25,5,.025)
                 for floor in range(floors):
                     bottom,top=floor_levels[floor:floor+2]
@@ -193,7 +185,6 @@ def main():
                         if material_index==3:rect(center-.025,center+.025,z0,z1,2,.055)
                         rect(u0-.1,u1+.1,z0-.09,z0-.04,2,.09)
                         windows+=1
-                # Door uses a remaining bay near an edge, away from corners.
                 if length>6 and doors==0 and not ground_spec:
                     u0=.4;u1=1.35;z0=ground+.03;z1=min(z0+2.1,eave-.2)
                     rect(u0-.08,u1+.08,z0,z1+.08,2,.06);rect(u0,u1,z0,z1,4,.07);doors+=1

@@ -1,7 +1,4 @@
-"""Check native lateral relations for source-observed lane-change candidates.
-
-Candidates are same-direction AV2 vehicle lanes sharing a dashed-white boundary.
-"""
+"""Check native lateral relations for source-observed lane-change candidates."""
 import argparse
 from collections import defaultdict
 import json
@@ -81,7 +78,6 @@ def review(scene, metadata, native, source_scene=None):
         requested_station = station
         waypoint = native.get_waypoint_xodr(int(span['road_id']), int(span['lane_id']), station)
         if waypoint is None and abs(station - span['road_s_end_m']) <= 1e-6:
-            # Query the preceding float32 station at native endpoints and record its displacement.
             station = float(np.nextafter(np.float32(station), np.float32(-np.inf)))
             waypoint = native.get_waypoint_xodr(int(span['road_id']), int(span['lane_id']), station)
         if waypoint is None:
@@ -108,7 +104,8 @@ def review(scene, metadata, native, source_scene=None):
     return dict(candidate_count=len(rows), preserved_count=sum(r['neighbor_preserved'] for r in rows),
         missing_count=sum(not r['neighbor_preserved'] for r in rows), candidates=rows,
         source_relations_represented_only_in_junctions=sum(not r['source_has_external_interval'] for r in rows),
-        scope='Reciprocal, same-direction AV2 vehicle neighbors queried at the original source midpoint; compiler subdivisions keep the source denominator. Native lateral access, not a traffic maneuver success claim.')
+        scope='Native lateral access between reciprocal AV2 neighbors at the observed lane midpoint. Count each source '
+              'lane once across subdivisions.')
 
 
 def attach_feedback(graph, result, report_path, reason):

@@ -7,6 +7,7 @@ from pathlib import Path
 from map_generation.buildings import build_buildings
 from map_generation.coarse import convert_osm, read_roads, route_check
 from map_generation.scene import build_scene, save_scene
+from map_generation.source_corridors import assess_corridors
 from map_generation.terrain import Terrain
 
 
@@ -34,11 +35,13 @@ def main():
         scene["terrain"] = terrain.to_mesh()
         scene["buildings"] = build_buildings(scene, config, args.data_root, terrain)
     scene["coarse_map"] = read_roads(config, network, terrain)
+    clearance = assess_corridors(scene, config, 'coarse_map')
     scene["coarse_map"]["check_route"] = route_check(scene, config)
     scene["purpose"] = "Coarse scene for AV2 fusion and native asset construction"
     save_scene(scene, output / "scene.json")
     summary = {"map_id": scene["map_id"], "output": str(output / "scene.json"),
                "lanes": len(scene["coarse_map"]["lanes"]), "buildings": len(scene["buildings"]),
+               "corridors_to_check": len(clearance.get("sections", [])),
                "terrain_vertices": len(scene["terrain"]["vertices"]),
                "route_passed": scene["coarse_map"]["check_route"]["passed"]}
     print(json.dumps(summary, indent=2))

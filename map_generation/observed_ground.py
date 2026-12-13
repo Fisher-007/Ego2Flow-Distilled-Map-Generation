@@ -17,7 +17,6 @@ def context_ground(scene, xy, data_root, radius_m=30., quality=None):
         polygon = shapely.Polygon(lane['left_boundary'] + lane['right_boundary'][::-1])
         observations = lane.get('source_observations')
         if observations is None:
-            # Read scene-level provenance for single-log raster support.
             observations = [{'source': scene['source_info']['av2_map']}]
         for observation in observations:
             directory = str((Path(data_root) / observation['source']).parent)
@@ -45,15 +44,12 @@ def context_ground(scene, xy, data_root, radius_m=30., quality=None):
         else:
             basis = np.asarray(registration['rotation_matrix'])
             translation = np.asarray(registration['translation_local_m'])
-            # Invert the registered height field along the map-Z ray and record the XY residual.
             z = np.full(len(possible), np.median([p[2] for lane in scene['lanes'] for p in lane['centerline']]))
             valid = np.ones(len(possible), dtype=bool)
             for _ in range(4):
                 source = (np.c_[position, z] - translation) @ basis
                 ground_z = ground.get_ground_height_at_xy(frame.local_to_city(source[:, :2])) - frame.origin[2]
                 valid &= np.isfinite(ground_z)
-                # Keep a finite ray for unsupported cells; these observations
-                # stay missing in the returned support field.
                 source[valid, 2] = ground_z[valid]
                 target = source @ basis.T + translation
                 z[valid] = target[valid, 2]
@@ -62,7 +58,6 @@ def context_ground(scene, xy, data_root, radius_m=30., quality=None):
         finite = np.isfinite(z)
         quality_review = None
         if quality is not None:
-            # Require local continuity when selecting source-ground support across layers.
             segments = np.asarray(boundary_by_map[directory])
             d = segments[:, 1, :2] - segments[:, 0, :2]
             length2 = (d * d).sum(axis=1)
@@ -82,7 +77,7 @@ def context_ground(scene, xy, data_root, radius_m=30., quality=None):
                 examples=[dict(xy_m=position[i].tolist(), raster_z_m=float(z[i]),
                     nearest_source_boundary_xyz_m=support[i].tolist(), residual_m=float(residual[i]),
                     tolerance_m=float(tolerance[i])) for i in examples],
-                interpretation='Continuity eligibility for single-level urban context; conflicting source values stay unresolved and do not become fixed ground constraints.')
+                interpretation='Single-level ground constraints from consistent samples. Conflicting values remain unresolved.')
             finite &= ~conflict
         ids = possible[finite]
         values[ids], distances[ids], owners[ids] = z[finite], distance[finite], map_index
@@ -95,4 +90,5 @@ def context_ground(scene, xy, data_root, radius_m=30., quality=None):
         record['selected_vertices'] = int((owners == i).sum())
     return values, dict(method='Finite official AV2 ground cells, source ownership by nearest retained source-lane polygon; identical reviewed log registration, map XY retained.',
                         observation_radius_m=radius_m, observed_vertices=int(np.isfinite(values).sum()), source_maps=records,
-                        scope='Source-provided ground raster in the observed vicinity; finite values alone do not establish valid physical support. Optional road-continuity review determines fixed context constraints; missing or conflicting support remains inferred/pending evidence.')
+                        scope='Ground raster near the observation. Fix elevations after continuity checks and flag missing '
+                              'or conflicting support.')

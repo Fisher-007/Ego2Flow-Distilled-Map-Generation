@@ -1,4 +1,4 @@
-"""Apply graph-source access restoration and save its actual construction report."""
+"""Restore access roads selected in the traffic graph."""
 import argparse
 import json
 from pathlib import Path

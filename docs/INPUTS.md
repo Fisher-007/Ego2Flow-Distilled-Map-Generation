@@ -2,7 +2,7 @@
 
 ## Data layout
 
-Store local AV2 Sensor, OSM, and terrain data in this layout:
+Use the following directory layout for AV2 Sensor, OSM, and terrain data.
 
 ```text
 data/
@@ -22,15 +22,15 @@ data/
 └── terrain/region.tif
 ```
 
-Set `input.data_root` to the `data/` directory above. Set the region, source filters, and download options using the [configuration reference](../configs/README.md#build-configuration).
+In `configs/build.local.json`, set `input.data_root` to the `data/` directory above. Select the region with `input.city` and either `input.bbox_city_xy` or `input.city_config`.
 
 ## Source catalog
 
-If supplying `input.catalog`, use a JSON file with top-level `city` and `candidates`. Include `split`, `log_id`, `vector_map`, and `bbox_city_xy` in each candidate. Set `vector_map` relative to `input.data_root/av2`.
+An optional `input.catalog` is a JSON file with top-level `city` and `candidates`. Include `split`, `log_id`, `vector_map`, and `bbox_city_xy` in each candidate. Set `vector_map` relative to `input.data_root/av2`.
 
 ## Existing city configuration
 
-If supplying `input.city_config`, check these fields in the JSON file:
+To reuse an existing region, set `input.city_config` to a JSON file with the following fields.
 
 | Field | Contents |
 | --- | --- |
@@ -41,12 +41,11 @@ If supplying `input.city_config`, check these fields in the JSON file:
 | `sources` | AV2 logs, OSM, and terrain paths relative to `input.data_root`, or absolute paths |
 | `landmarks`, `coordinate_check_route` | Registration references |
 | `coarse`, `fusion` | Reconstruction parameters |
-| `areas` | Area IDs, centres, core and influence bounds, and source observations |
+| `areas` | Area IDs, centers, core and influence bounds, and source observations |
 
 Include `log_id`, `split`, and `nearest_timestamp_ns` in each source observation. Preserve the measured vertical origin in `coordinates.origin_city_xyz`.
 
 ## Supporting sources
 
 Provide OSM and DEM data covering the declared region and its road and visibility buffers.
-
 Reference additional building footprints, point clouds, or assets in `instructions`, including their coordinate system and source information.

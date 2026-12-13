@@ -21,13 +21,11 @@ def main():
     for reg in json.loads(a.diagnostic.read_text())['cases']:
         first,ref=reg['first_log'],reg['reference_log']
         r=np.asarray(reg['rotation_matrix']);t=np.asarray(reg['translation_city_m'])
-        # Measure each supplied pair against its explicit reference recording.
         targets=sources[ref]['lane_segments']
         ids=list(targets);lines=[LineString(boundary(targets[k],'left_lane_boundary')[:,:2]) for k in ids];index=STRtree(lines)
         pairs=[];missing=[];unmatched=[];partial=[]
         for key,lane in sources[first]['lane_segments'].items():
             raw=[boundary(lane,side) for side in ('left_lane_boundary','right_lane_boundary')]
-            # Use a finite Z for planar lookup and retain missing source elevation in the report.
             finite=np.concatenate([v[np.isfinite(v[:,2]),2] for v in raw]);guess=float(np.median(finite)) if len(finite) else 0.
             registered=[np.column_stack([v[:,:2],np.where(np.isfinite(v[:,2]),v[:,2],guess)])@r.T+t for v in raw]
             if any(not np.isfinite(v).all() for v in raw):missing.append(int(key))
@@ -55,7 +53,7 @@ def main():
             if candidates:pairs.append(min(candidates,key=lambda v:v['boundary_hausdorff_xy_m']))
             else:unmatched.append(int(key))
         reports.append(dict(registration=reg,pairs=pairs,partial_overlap=partial,unmatched_lane_ids=unmatched,missing_height_lane_ids=missing))
-    a.output.parent.mkdir(parents=True,exist_ok=True);a.output.write_text(json.dumps({'cases':reports,'applied':False,'scope':'All supplied diagnostic source/reference pairs; no city-specific source IDs or automatic accepted transform.'},indent=2)+'\n')
+    a.output.parent.mkdir(parents=True,exist_ok=True);a.output.write_text(json.dumps({'cases':reports,'applied':False,'scope':'Candidate transforms for the supplied source and reference pairs. Review before alignment.'},indent=2)+'\n')
     for c in reports:print(c['registration']['first_log'][:8],dict(matches=len(c['pairs']),unmatched=len(c['unmatched_lane_ids']),missing_height=c['missing_height_lane_ids']))
 
 if __name__=='__main__':main()

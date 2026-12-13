@@ -1,0 +1,10 @@
+{
+  "strict_weight_load": true,
+  "steer_modality": "route",
+  "throttle_modality": "target_speed",
+  "brake_modality": "target_speed",
+  "sensor_agent_steer_correction": true,
+  "sensor_agent_creeping": false,
+  "slower_for_stop_sign": false,
+  "jpeg_quality": 90
+}

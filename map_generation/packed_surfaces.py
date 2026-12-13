@@ -1,8 +1,4 @@
-"""Construct physical surfaces from a packed native network.
-
-Shared cross sections retain source heights and interval identities through
-longitudinal concatenation and return-road splits.
-"""
+"""Construct physical surfaces from a packed native network."""
 from concurrent.futures import ProcessPoolExecutor
 import json
 import math
@@ -33,7 +29,6 @@ def strip_mesh(left, right, **metadata):
 
 
 def grouped_meshes(mapping):
-    """Split shared cross sections at each real source and native road span."""
     meshes = []
     for section in mapping['grouped_sections']:
         grid = np.asarray([s['s_m'] for s in section['samples']])
@@ -67,11 +62,6 @@ def grouped_meshes(mapping):
 
 
 def native_successors(path):
-    """Read declared lane links for all classes, including bicycle surfaces.
-
-    CARLA GenerateTopology iterates Driving lanes only. Physical road-cap
-    closure also needs the retained Biking, Sidewalk and Restricted lanes.
-    """
     context = ET.iterparse(path, events=('start', 'end'))
     _, root = next(context)
     edges = set()
@@ -101,8 +91,6 @@ def native_successors(path):
     return edges
 
 
-# Linux workers inherit the read-only parsed map and fitted source curves.
-# Each task samples one unique source interval; duplicate movements reuse it.
 _SURFACE_NATIVE = None
 _SURFACE_GEOMETRIES = None
 
@@ -117,7 +105,6 @@ def sample_piece(job):
     left, right = [], []; max_error = 0.
     for local in grid:
         margin = min(1e-4, length * 1e-3)
-        # Keep the native float32 query strictly inside long road endpoints.
         station = min(float(np.float32(np.clip(cursor + local, margin, length - margin))),
                     float(np.nextafter(np.float32(length),np.float32(0.))))
         waypoint = _SURFACE_NATIVE.get_waypoint_xodr(rid, -1, station)
@@ -138,7 +125,6 @@ def sample_piece(job):
 
 
 def uncached_geometry_keys(mapping, reuse):
-    """A new native interval needs its curve even when source Z is unchanged."""
     required=set()
     for meta in mapping['roads'].values():
         if meta['kind']=='lane_group':continue

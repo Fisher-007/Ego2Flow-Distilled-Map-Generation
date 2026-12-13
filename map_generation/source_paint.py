@@ -1,4 +1,4 @@
-"""Normalize directional AV2 paint descriptions without changing observations."""
+"""Normalize directional lane markings from AV2."""
 from collections import Counter
 import numpy as np
 import shapely
@@ -18,11 +18,6 @@ PATTERNS = {
 
 
 def collect_source_lines(scene, reviewed_retained_source_sides=(), reviewed_observation_sides=()):
-    """Use canonical line direction so reciprocal compound markings agree.
-
-    Two-stripe tuples are positive-normal then negative-normal. The original
-    AV2 side/type stays in references; reversing a line reverses stripe order.
-    """
     reviewed = {(row["lane_id"], row["side"]): row
                 for row in reviewed_retained_source_sides}
     observation_keys = {(row["lane_id"], row["side"]) for row in reviewed_observation_sides}
@@ -37,8 +32,6 @@ def collect_source_lines(scene, reviewed_retained_source_sides=(), reviewed_obse
             if lane["source"] != "av2":
                 if retained is None:
                     continue
-                # Reconstruction may change the lane category while preserving
-                # its observed boundary. Only reviewed exact sides are restored.
                 if lane.get("original_source") != "av2" or not lane.get("source_observations"):
                     raise ValueError("Reviewed paint side lacks AV2 provenance: " + str(key))
                 observed_xy = np.asarray(lane[side + "_boundary"])[:, :2]
@@ -95,7 +88,6 @@ def collect_source_lines(scene, reviewed_retained_source_sides=(), reviewed_obse
             kind = difference.get(side + "_lane_mark_type", lane[side + "_mark_type"])
             if kind != selected["mark_type"]:
                 raise ValueError("Reviewed observation marking type changed")
-            # Normalize paint observations in the registered city frame.
             observed = dict(lane, source="av2",
                             is_intersection=difference.get("is_intersection", lane["is_intersection"]),
                             left_mark_type="NONE", right_mark_type="NONE")
@@ -114,12 +106,6 @@ def collect_source_lines(scene, reviewed_retained_source_sides=(), reviewed_obse
 
 
 def coalesce_source_lines(rows, tolerance):
-    """Unify reviewed nearly coincident paint observations, retaining tails.
-
-    Longest original observations anchor the result. Other source vertices and
-    segments snap only within the explicit paint tolerance. Source lane data,
-    access rules and physical road meshes are not edited.
-    """
     from shapely.ops import nearest_points
     accepted = shapely.GeometryCollection()
     for line, _ in sorted(rows, key=lambda row: (-row[0].length, row[0].bounds)):
@@ -157,7 +143,6 @@ def dissolve_and_conflicts(groups, snap_tolerance_m=0.):
 
 
 def reviewed_paint_ownership(groups, selections):
-    """Apply source-log and epoch ownership to selected paint intervals."""
     report=[]
     for selection in selections:
         domain=shapely.Polygon(selection['domain']['exterior'],selection['domain'].get('holes',[]))

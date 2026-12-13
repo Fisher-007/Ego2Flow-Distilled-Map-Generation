@@ -100,7 +100,6 @@ class ObservedSignalSnapshot:
 
 
 class ObservedSignalReplay:
-    """Apply timestamped signal observations over declared replay intervals."""
     def __init__(self, world, manifest, conditions, log_id, camera):
         self.world = world
         self.manifest = manifest
@@ -139,7 +138,8 @@ class ObservedSignalReplay:
                       observations=row['observations'],
                       inference_reason=row['inference_reason'],
                       interval_id=row['id'],
-                      scope='Finite source-supported replay interval. Only listed sample timestamps are directly observed; other frames and compatible companion states are inferred. Historical phase timing remains unknown.')
+                      scope='Replay uses observed states at labeled timestamps and inferred states between samples and for '
+                            'companion lights. Phase timing is unknown.')
         return result
 
     def check(self):

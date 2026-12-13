@@ -96,12 +96,11 @@ def normalize_endpoints(root, mapping, groups):
     old_edges=previous.get('direct_source_edges',[])
     for edge in old_edges:edge['junction_id']=jid_map.get(edge['junction_id'],edge['junction_id'])
     mapping['source_endpoint_containers']=dict(junction_id_map={**previous.get('junction_id_map',{}),**{str(k):v for k,v in jid_map.items()if k!=v}},
-        direct_source_edges=old_edges+rows,scope='Native containers merge only. All original source movements and direct edge directions stay distinct.')
+        direct_source_edges=old_edges+rows,scope='Merged native road containers with separate movements and edge directions.')
     return ends,rows
 
 
 def split_retained_return_roads(root, mapping, lanes):
-    # Split native entrance and exit IDs for roads joining the same container at both ends.
     from copy import deepcopy
     from scenariogeneration import xodr
     from map_generation.road_builder import fit_lane,make_road

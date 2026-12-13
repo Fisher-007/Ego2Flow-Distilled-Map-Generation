@@ -1,4 +1,4 @@
-"""Resolve Agent-confirmed partial AV2 identities as exact source intervals."""
+"""Map partial AV2 lane matches to source intervals."""
 import argparse,json
 from pathlib import Path
 from collections import defaultdict
@@ -171,7 +171,8 @@ def realize(scene,condition):
     report=dict(serial_interval_compactions=compactions,original_lanes=len(lanes),canonical_intervals=len(canonical),reviewed_pairs=len(condition['pairs']),accepted_transfers=sum(map(len,transfers.values())),rejected_pairs=rejected,
         affected_source_paths=preserved,source_successor_edges=source_edges,retained_interval_edges=len(edges),contracted_contiguous_source_edges=contracted_edges,neighbor_interval_changes=neighbor_changes,
         source_join_measurements=join_rows,minimum_interval_length_m=min(LineString(np.asarray(x['centerline'])[:,:2]).length for x in canonical.values()),
-        scope='Agent-confirmed common road intervals use exact slices of one original observed boundary pair. Every original source trace and successor is mapped; exterior portions and intermediate source ports are retained. Different-epoch handoff gaps remain measured construction dependencies.')
+        scope='Shared intervals use original lane boundaries and retain source traces, successors, and intermediate '
+              'connections. Resolve gaps between recording periods during construction.')
     scene['source_interval_original_lanes']=original
     scene['lanes']=list(canonical.values());scene.pop('av2_context',None);scene['source_interval_ownership']=dict(conditions=condition,review=report)
     scene.pop('fusion_map',None)

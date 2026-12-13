@@ -1,4 +1,4 @@
-"""OSM-derived coarse roads; SUMO owns lane geometry and junction inference."""
+"""Build the coarse road network from OSM with SUMO."""
 
 import json
 from copy import deepcopy
@@ -17,7 +17,6 @@ from .coordinates import LocalFrame
 
 
 def write_type_defaults(coarse, sumo_home, output):
-    """Adjust declared import defaults; explicit OSM access tags remain inputs."""
     overrides = coarse.get("osm_type_defaults", {})
     if not overrides:
         return None
@@ -74,7 +73,6 @@ def convert_osm(config, data_root, output, netconvert, sumo_home):
         env.pop(name, None)
     with (output / "netconvert.log").open("w") as log:
         subprocess.run(command, env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
-    # Patch lane-bus counts using the configured side convention; SUMO imports bus:lanes directly.
     patch = ET.Element("edges")
     patched_lanes = []
     for edge in ET.parse(imported_path).getroot().findall("edge"):
@@ -109,7 +107,6 @@ def convert_osm(config, data_root, output, netconvert, sumo_home):
 
 
 def read_roads(config, net_path, terrain):
-    """Read SUMO's computed lanes and legal connections without flattening junctions."""
     frame = LocalFrame(config["city"], config["coordinates"]["origin_city_xyz"])
     net = sumolib.net.readNet(str(net_path), withInternal=True, withPrograms=True)
     xml = ET.parse(net_path).getroot()
@@ -117,7 +114,6 @@ def read_roads(config, net_path, terrain):
     def local_xyz(shape, densify=False):
         xy = frame.sumo_to_local_xy(np.asarray(shape)[:, :2], net.getLocationOffset())
         if densify:
-            # Keep every SUMO vertex and endpoint; add samples on long segments.
             parts = [np.linspace(a, b, max(1, int(np.ceil(np.linalg.norm(b-a)/2)))+1)[:-1]
                      for a, b in zip(xy[:-1], xy[1:])]
             xy = np.vstack([*parts, xy[-1:]])
@@ -159,8 +155,6 @@ def read_roads(config, net_path, terrain):
             continue
         shape = [[float(x) for x in point.split(",")] for point in node.get("shape").split()]
         if len(shape) < 3 or Polygon(shape).area < 1e-8:
-            # SUMO also describes simple end nodes as a line closed on itself.
-            # Their lane connections remain valid; there is no area to render.
             no_surface.append(node.get("id"))
             continue
         junctions.append({"id": node.get("id"), "type": node.get("type"),
@@ -187,7 +181,6 @@ def read_roads(config, net_path, terrain):
 
 
 def route_check(scene, config):
-    """Find a legal lane path including internal junction geometry, with no lane jumps."""
     coarse = scene["coarse_map"]
     lanes = {lane["id"]: lane for lane in coarse["lanes"]}
     graph = nx.DiGraph()
@@ -222,4 +215,4 @@ def route_check(scene, config):
             "signal_green_checks": green_checks,
             "passed": max(gaps, default=0) <= .1 and all(c["passed"] for c in passed_junctions)
                       and all(c["has_green"] for c in green_checks),
-            "scope": "Passenger-permitted continuous source lane path through any configured landmarks; no vehicle simulation yet."}
+            "scope": "Passenger route through the configured landmarks, based on lane connectivity."}

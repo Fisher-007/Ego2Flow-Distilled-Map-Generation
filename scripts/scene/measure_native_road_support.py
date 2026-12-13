@@ -1,8 +1,4 @@
-"""Measure native waypoint support against physical road meshes.
-
-Prefer covering triangles and source ownership. Uncovered points use a 0.1 mm
-proximity bound; competing height layers are included in the report.
-"""
+"""Measure native waypoint support against physical road meshes."""
 import argparse
 import json
 from pathlib import Path
@@ -39,7 +35,6 @@ def measure(xodr,mapping_file,roads_file,output,step_m=2.,samples_only=False,nat
                 grid=np.linspace(low,high,max(2,int(np.ceil((high-low)/step_m))+1))
                 epsilon=min(.0001,(high-low)/10)
                 grid[0]+=epsilon;grid[-1]-=epsilon
-                # CARLA converts station arguments to float32; stay inside the source interval.
                 grid[-1]=min(grid[-1],float(np.nextafter(np.float32(high),np.float32(-np.inf))))
                 for s in grid:
                     key=(int(r['road_id']),int(r['lane_id']),round(float(s),8))
@@ -85,7 +80,6 @@ def measure(xodr,mapping_file,roads_file,output,step_m=2.,samples_only=False,nat
         missing=np.ones(len(batch),dtype=bool)
         missing[pairs[0]]=False
         if missing.any():
-            # Apply proximity matching only where no triangle covers the waypoint.
             indices=np.flatnonzero(missing)
             nearby=tree.query(points[indices],predicate='dwithin',distance=1e-4)
             pairs=np.concatenate([pairs,np.vstack([indices[nearby[0]],nearby[1]])],axis=1)

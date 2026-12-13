@@ -1,8 +1,4 @@
-"""Fit buildable coarse-road profiles to AV2 anchors and terrain-derived heights.
-
-AV2 stays unchanged. Shared source endpoints and bounded longitudinal grades
-replace bare-earth microstructure with an inferred continuous road profile.
-"""
+"""Fit buildable coarse-road profiles to AV2 anchors and terrain-derived heights."""
 import argparse
 import json
 from pathlib import Path
@@ -50,9 +46,6 @@ def smooth(scene, anchors, spacing=5., max_grade=.12, editable=None, reference=N
     output_stations={}
     grouped_lanes={i for group in groups for i in group}
     for ids in groups:
-        # Include every source XY knot and every solve knot in common physical
-        # orientation. Returning the full shared knot set preserves both the
-        # exact source polyline and the common piecewise-linear height field.
         fractions=[]
         for i in ids:
             values=np.r_[stations[i],knots[i]]/stations[i][-1]
@@ -164,8 +157,6 @@ def smooth(scene, anchors, spacing=5., max_grade=.12, editable=None, reference=N
             p=np.column_stack([np.interp(at,stations[i],shapes[i][:,c])for c in range(3)])
             p[:,2]=np.interp(at,knots[i],result.x[lanevars[i]])
         else:
-            # Keep the original repeated endpoints of zero-length SUMO links;
-            # uniquing station zero would produce an invalid one-point line.
             if include_solve_knots and stations[i][-1] > 0 and (editable is None or lane['id'] in editable):
                 at=np.unique(np.r_[stations[i],knots[i]])
                 p=np.column_stack([np.interp(at,stations[i],shapes[i][:,c])for c in range(3)])
@@ -188,7 +179,7 @@ def smooth(scene, anchors, spacing=5., max_grade=.12, editable=None, reference=N
                 before_segments_above_15pct=int(sum(v>.15 for v in before)),after_segments_above_15pct=int(sum(v>.15 for v in after)),
                 before_max_grade=max(before),after_max_grade=max(after),maximum_height_change_m=max(movement),
                 anchor_rmse_m=float(np.sqrt(np.mean(np.square(errors)))),anchor_absolute_p95_m=float(np.percentile(abs(np.asarray(errors)),95)),
-                scope='Construction fit, not independent elevation accuracy. Bridge clearance and native surface response remain to be checked.')
+                scope='Fitted road elevations. Verify against measured heights, bridge clearance, and native surface response.')
     report['explicit_oriented_carriageway_groups']=len(explicit_groups)
     report['explicit_station_height_bounds']=len(height_bounds)
     report['explicit_station_height_links']=len(station_height_links)

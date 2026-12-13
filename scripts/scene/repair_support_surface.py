@@ -8,13 +8,11 @@ from scipy.spatial import cKDTree
 
 def close_surface_edges(terrain, roads, road_footprint=None, nearest_terrain_layer=False,
                         road_boundary_offsets_m=None):
-    """Build skirts from the carved terrain boundary."""
     from scripts.scene.build_assets import surface_heights, BOOLEAN_GRID_M
     from map_generation.mesh_geometry import spatial_union, boundary_segments
     triangles=np.concatenate([np.array(m['vertices'])[m['faces']] for m in roads['meshes']])
     road_polys=shapely.polygons(triangles[:,:,:2]);road_tree=shapely.STRtree(road_polys)
     offsets = road_boundary_offsets_m or {}
-    # Reconstruct the recorded carve footprint at the common mesh precision.
     if offsets:
         cut_shapes = []
         for mesh in roads['meshes']:
@@ -37,10 +35,8 @@ def close_surface_edges(terrain, roads, road_footprint=None, nearest_terrain_lay
     signed_area2=ab[:,0]*ac[:,1]-ab[:,1]*ac[:,0]
     longest=np.maximum.reduce([np.linalg.norm(ab,axis=1),np.linalg.norm(ac,axis=1),
                                np.linalg.norm(top[:,2]-top[:,1],axis=1)])
-    # Exclude clipping slivers below the ground-interior resolution.
     resolved=(abs(signed_area2)>BOOLEAN_GRID_M*longest)
     excluded=int((~resolved).sum())
-    # Retain boundary triangles adjoining a resolved ground interior.
     ground=shapely.union_all(shapely.polygons(top[resolved]))
     shapely.prepare(ground)
     faces=faces.copy()
@@ -48,8 +44,6 @@ def close_surface_edges(terrain, roads, road_footprint=None, nearest_terrain_lay
     faces[reversed_top]=faces[reversed_top][:,[0,2,1]]
     edges=np.concatenate([faces[:,[0,1]],faces[:,[1,2]],faces[:,[2,0]]])
     parent_resolved=np.tile(resolved,3)
-    # The carved terrain and the reproduced road union each underwent the
-    # common Boolean grid operation; their combined matching bound is two grids.
     match_tolerance=2*BOOLEAN_GRID_M
     near=np.zeros(len(vertices),dtype=bool)
     near[boundary_tree.query(shapely.points(vertices[:,:2]),predicate='dwithin',distance=match_tolerance)[0]]=True
@@ -71,7 +65,6 @@ def close_surface_edges(terrain, roads, road_footprint=None, nearest_terrain_lay
     attached_thin_edges=int((supported & ~parent_resolved).sum())
     unsupported_edges=int((~supported).sum())
     edges=edges[supported]
-    # Clipped triangles can carry duplicate indices at an identical endpoint.
     unique={}
     for a,b in edges:
         key=tuple(sorted((tuple(np.round(vertices[a],8)),tuple(np.round(vertices[b],8)))))
@@ -82,13 +75,11 @@ def close_surface_edges(terrain, roads, road_footprint=None, nearest_terrain_lay
         samples=a+(b-a)*np.linspace(0,1,count+1)[:,None]
         starts.extend(samples[:-1]);ends.extend(samples[1:])
     starts=np.array(starts);ends=np.array(ends)
-    # Combine outline and face precision bounds for height lookup.
     support_tolerance=match_tolerance+2*BOOLEAN_GRID_M
     def support(points):
         if not nearest_terrain_layer:
             return surface_heights(triangles,road_tree,points[:,:2],'curb closure',coverage_tolerance_m=support_tolerance)
         from map_generation.av2_surfaces import plane_z
-        # Mitre corners in the recorded carve extend up to five offsets.
         pairs=road_tree.query(shapely.points(points[:,:2]),predicate='dwithin',distance=support_tolerance + 5. * max(offsets.values(), default=0.))
         values=plane_z(triangles[pairs[1]],points[pairs[0],:2])
         order=np.lexsort((abs(values-points[pairs[0],2]),pairs[0]))
@@ -101,8 +92,6 @@ def close_surface_edges(terrain, roads, road_footprint=None, nearest_terrain_lay
     flat=quads.reshape(-1,3);index=np.arange(len(flat)).reshape(-1,4)
     faces=np.concatenate([index[:,[0,1,2]],index[:,[0,2,3]]])
     normals=np.cross(flat[faces[:,1]]-flat[faces[:,0]],flat[faces[:,2]]-flat[faces[:,0]])
-    # The directed top edge has ground on its left. Face the actual road
-    # free space on its right, even when the ground lies below the road.
     outward=np.c_[ends[:,1]-starts[:,1],starts[:,0]-ends[:,0]]
     flip=(normals[:,:2]*np.concatenate([outward,outward])).sum(axis=1)<0
     faces[flip]=faces[flip][:,[0,2,1]]
@@ -164,5 +153,5 @@ def repair(scene, roads, points, selection):
     delta=(target-verts[ids,2])*weight;verts[ids,2]+=delta
     scene['terrain']['vertices']=verts.tolist()
     report.update(vertices_changed=int((weight>0).sum()),max_abs_height_change_m=float(abs(delta).max()),
-                  scope='Repaired terrain support only; existing roads unchanged. Plane is inferred beneath occluding vehicles, not directly observed there.')
+                  scope='Terrain support estimated beneath occluding vehicles with road surfaces fixed.')
     return report

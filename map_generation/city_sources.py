@@ -1,4 +1,4 @@
-"""Combine exact AV2 observations while retaining evidence for source conflicts."""
+"""Merge matching AV2 observations and record conflicts."""
 
 from collections import defaultdict
 from copy import deepcopy
@@ -11,12 +11,6 @@ GEOMETRY_FIELDS = ("lane_type", "is_intersection", "left_lane_mark_type", "right
 
 
 def combine_exact_observations(sources, reviewed_aliases=None, geometry_aliases=None, ownership_review=None):
-    """Unify identical directed lane geometry and carry its observed links.
-
-    Source IDs alone do not identify physical lanes across logs. Equivalence
-    here requires exact boundary coordinates, markings, type and intersection
-    status. Approximate overlaps are left for ownership/registration review.
-    """
     reviewed_aliases = {int(k): int(v) for k,v in (reviewed_aliases or {}).items()}
     geometry_aliases = {int(k):int(v) for k,v in (geometry_aliases or {}).items()}
     observed = {item["id"]:item for _,data in sources for item in data["lane_segments"].values()}
@@ -58,7 +52,6 @@ def combine_exact_observations(sources, reviewed_aliases=None, geometry_aliases=
     for source, data in sources:
         for item in data["lane_segments"].values():
             key = item["id"]
-            # Use the source fields as a stable textual identity.
             geometry_item = observed[key] if key in source_id_choices else item
             geometry = json.dumps([geometry_item[f] for f in GEOMETRY_FIELDS], sort_keys=True)
             if key in definitions and definitions[key] != geometry:
@@ -113,7 +106,7 @@ def combine_exact_observations(sources, reviewed_aliases=None, geometry_aliases=
             "reviewed_source_ownership": ownership_review,
             "source_ownership_neighbor_resolutions": ownership_resolutions,
             "external_neighbor_observations": external_neighbors,
-            "scope": "Exact source equivalence only; approximate co-location and missing source height still require review."}
+            "scope": "Exact source matches. Review nearby lanes and missing elevations separately."}
 
 
 def load_city_observations(config, data_root):

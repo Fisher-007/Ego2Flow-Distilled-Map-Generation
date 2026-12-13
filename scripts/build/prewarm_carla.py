@@ -1,9 +1,4 @@
-"""Populate a map's Unreal derived-data cache before rendering.
-
-Uses CARLA_ROOT, UE4_ROOT, and MAP_CPUSET. An optional cache directory stores
-the Boot and filesystem caches separately.
-"""
-
+"""Populate a map's Unreal derived-data cache before rendering."""
 import argparse
 import json
 import os
@@ -32,11 +27,6 @@ def resolve_map(value, content):
 
 
 def isolated_cache_config(project, cache, read_caches=()):
-    """Write a DefaultEngine.ini copy with a separate derived-data cache graph.
-
-    The DEFENGINEINI file preserves commas inside backend tuples. Use this file
-    and graph when launching the simulator.
-    """
     cache.mkdir(parents=True, exist_ok=True)
     config = cache / "DefaultEngine.ini"
     original = (project / "Config/DefaultEngine.ini").read_text()
@@ -90,7 +80,6 @@ def main():
     requested = list(dict.fromkeys(resolve_map(value, content) for value in args.maps))
     maps = list(requested)
     for path in requested:
-        # Include the map's optional sublevels.
         sublevels = path.parent / "Sublevels" / path.stem
         maps.extend(sorted(sublevels.rglob("*.umap")))
     maps = list(dict.fromkeys(maps))
@@ -132,14 +121,11 @@ def main():
     with stdout_log.open("w") as log:
         result = subprocess.run(command, env=env, stdout=log, stderr=subprocess.STDOUT)
 
-    # Read stdout from this invocation.
     text = stdout_log.read_text(errors="replace")
     loaded = re.findall(
         r"LogDerivedDataCacheCommandlet: (?:Display: )?Loading \(\d+\) ([^\r\n]+)", text
     )
     missing = [str(path) for path in requested if str(path) not in loaded]
-    # This message follows BlockUntilAllBuildsComplete for distance
-    # fields. A successful commandlet exit also waits for DDC disk writes.
     finished = "Done waiting for shaders to finish." in text
     cache_selected = cache is None or (
         f"Using Local data cache path {cache / 'Local'}: Writable" in text

@@ -32,7 +32,6 @@ def main():
         valid=cv[:,2]>1.;uv=np.zeros((len(cv),2),int);uv[valid]=np.rint(uvh[valid,:2]/uvh[valid,2:]).astype(int)
         image=cv2.imread(row['source_image']);height,width=image.shape[:2]
         valid&=(uv[:,0]>=0)&(uv[:,0]<width)&(uv[:,1]>=0)&(uv[:,1]<height)
-        # A small projection depth buffer rejects returns behind other observed surfaces.
         bins=np.clip(uv[:,1]//5,0,(height-1)//5)*((width+4)//5)+np.clip(uv[:,0]//5,0,(width-1)//5)
         depth=np.full(((height+4)//5)*((width+4)//5),np.inf);np.minimum.at(depth,bins[valid],cv[valid,2])
         visible=valid&(cv[:,2]<=depth[bins]+.6)
@@ -52,18 +51,16 @@ def main():
     result={};review=[]
     cv2.setRNGSeed(7)
     for track,rows in samples.items():
-        # Weight views by projected body coverage.
         rows=sorted(rows,key=lambda r:len(r['pixels']),reverse=True)[:3]
         pixels=np.concatenate([r['pixels'] for r in rows]);lab=cv2.cvtColor(pixels.reshape(-1,1,3),cv2.COLOR_BGR2LAB)[:,0].astype(np.float32)
         _,labels,centers=cv2.kmeans(lab,3,None,(cv2.TERM_CRITERIA_EPS+cv2.TERM_CRITERIA_MAX_ITER,30,.2),3,cv2.KMEANS_PP_CENTERS)
         counts=np.bincount(labels[:,0],minlength=3);winner=int(counts.argmax());selected=pixels[labels[:,0]==winner]
-        # Use an upper-middle exposure estimate for body color.
         light=selected.mean(1);selected=selected[light>=np.quantile(light,.4)]
         bgr=np.median(selected,axis=0).round().astype(int);rgb=bgr[::-1].tolist()
         result[track]={'color_rgb':rgb,'support_points':len(pixels),'dominant_fraction':float(counts[winner]/len(pixels)),
             'source_frames':[{'history_index':r['index'],'image':r['image'],'points':len(r['pixels']),
                 'lidar_timestamp_ns':r['lidar_timestamp_ns'],'lidar_image_difference_s':r['lidar_image_difference_s']} for r in rows],
-            'scope':'Observed paint estimate, not calibrated material albedo; shape, windows and lighting remain asset-dependent.'}
+            'scope':'Vehicle paint estimated from images. The rendered appearance also depends on shape, glazing, and lighting.'}
         best=rows[0];im=cv2.imread(best['image']);uv=best['uv'];lo=np.maximum(uv.min(0)-35,0);hi=np.minimum(uv.max(0)+35,[im.shape[1]-1,im.shape[0]-1])
         crop=im[lo[1]:hi[1]+1,lo[0]:hi[0]+1];crop=cv2.resize(crop,(240,150))
         tile=np.full((190,240,3),255,np.uint8);tile[:150]=crop;tile[150:175]=bgr

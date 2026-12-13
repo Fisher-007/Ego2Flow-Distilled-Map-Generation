@@ -1,7 +1,4 @@
-"""Hide duplicate crossing displays using the configured Unreal editor.
-
-Conditions identify retained and retired meshes from the source crossing export.
-"""
+"""Hide duplicate crosswalk markings in Unreal."""
 import json
 from pathlib import Path
 
@@ -43,7 +40,7 @@ def configure(conditions, output):
     Path(output).write_text(json.dumps(dict(
         map=spec['map'], conditions=conditions, records=records,
         source_log=spec['source_log'], reason=spec['reason'], passed=True,
-        scope='Only selected duplicate display visibility changed. Original source annotations and road/navigation geometry retained; rendered verification follows.'
+        scope='Duplicate crosswalk displays hidden on the original road network. Confirm visibility after rendering.'
     ), indent=2) + '\n')
 
 

@@ -1,4 +1,4 @@
-"""Export explicitly triangulated source building subsets from a saved asset blend."""
+"""Export selected building meshes from a Blender scene."""
 import argparse,json,sys
 from pathlib import Path
 
@@ -41,7 +41,7 @@ def main():
         object_types={'MESH'},**spec['fbx_settings'])
     (a.output/'subset.json').write_text(json.dumps(dict(source_assets=str(a.assets.resolve()),
         selection=str(a.selection.resolve()),fbx=str(fbx.resolve()),objects=rows,triangulation=results,
-        scope='Source building vertices/transforms/materials retained; only face representation triangulated.'),indent=2)+'\n')
+        scope='Triangulated building faces with the source vertices, transforms, and materials.'),indent=2)+'\n')
     print(dict(buildings=len(rows),coordinates_unchanged=all(x['coordinates_unchanged']for x in results)))
 
 if __name__=='__main__':main()

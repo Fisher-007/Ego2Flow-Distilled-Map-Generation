@@ -7,7 +7,6 @@ import time
 
 
 def local_safety_checker(model_root):
-    """Keep official checks, reusing already downloaded checkpoint directories."""
     from cosmos_guardrail import cosmos_guardrail as guard
     locations = {
         'nvidia/Cosmos-1.0-Guardrail': model_root/'nvidia--Cosmos-Guardrail1',
@@ -66,7 +65,6 @@ def main():
     pipe = Cosmos3OmniModularPipeline.from_pretrained(
         str(a.model), dtype=torch.bfloat16,
         local_files_only=True)
-    # Load the block graph required by the nested transfer loop.
     pipe.load_components(names=['text_tokenizer', 'vae', 'transformer', 'scheduler'],
                          dtype=torch.bfloat16, local_files_only=True,
                          pretrained_model_name_or_path=str(a.model))
@@ -98,7 +96,7 @@ def main():
               'load_seconds': loaded-started, 'generation_seconds': time.monotonic()-loaded,
               'peak_allocated_gib': torch.cuda.max_memory_allocated()/1024**3,
               'generated_frames': len(images),
-              'scope': 'Full conditional denoising with official pretrained weights. Appearance proposals only; native map materialization and driving are separate.'}
+              'scope': 'Cosmos appearance candidates for material selection and native review.'}
     (a.output/'result.json').write_text(json.dumps(report, indent=2)+'\n')
     print(json.dumps(report, indent=2), flush=True)
 

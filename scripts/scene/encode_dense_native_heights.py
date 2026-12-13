@@ -1,9 +1,4 @@
-"""Encode dense source height feedback on an unchanged native plan curve.
-
-The canonical source may add collinear height knots. Keep the compiler's original
-source XY samples and exact fitted XY polynomials, and carry the dense heights
-as separate native arc-length elevation polynomials.
-"""
+"""Encode dense elevation measurements along the native road axis."""
 import argparse,json
 from copy import deepcopy
 from pathlib import Path
@@ -55,7 +50,7 @@ def adapt(before,projected,selection):
         unchanged_other_source_lanes=len(old)-len(records),source_topology_unchanged=True,
         native_plan_geometry_unchanged=all(r['native_xy_change_m']<1e-10 and abs(r['native_length_change_m'])<1e-10 for r in records),
         maximum_height_encoding_error_m=max(r['dense_height_encoding_error_m']for r in records),
-        scope='Compiler representation only. Resample native surfaces and measure full physical support after the elevation rewrite.')
+        scope='Compiled elevation profiles. Resample affected native surfaces and check physical support.')
     return result,report
 
 def main():

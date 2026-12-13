@@ -1,8 +1,4 @@
-"""Revise explicitly reviewed local source accesses while preserving other observations.
-
-Reuse the normal source-path construction and original-interval restoration.
-Every new seam remains a candidate for constrained geometry and native review.
-"""
+"""Update selected access roads using source observations."""
 import argparse,json
 from copy import deepcopy
 from pathlib import Path

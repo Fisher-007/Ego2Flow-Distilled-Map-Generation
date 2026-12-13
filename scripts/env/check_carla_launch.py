@@ -20,7 +20,6 @@ def wait_for_world(server, port, timeout, server_log, load_map=True):
             raise RuntimeError(
                 f"CARLA exited with code {server.returncode}; see {server_log}"
             )
-        # An early connection can remain unusable; each probe gets a fresh client.
         client = carla.Client("127.0.0.1", port)
         client.set_timeout(5.0)
         try:
@@ -69,7 +68,6 @@ def main():
         parser.error("--startup-timeout must be positive")
 
     port = int(os.environ.get("MAP_RPC_PORT", "23000"))
-    # Require the launch ports to be available.
     for checked_port in (port, port + 1, port + 2):
         with socket.socket() as sock:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -92,7 +90,6 @@ def main():
         try:
             started = time.monotonic()
             map_name = wait_for_world(server, port, args.startup_timeout, server_log)
-            # CARLA may return a Content-relative name without the /Game/ prefix.
             actual = PurePosixPath(
                 map_name.removesuffix(".umap").removeprefix("/Game/")
             )

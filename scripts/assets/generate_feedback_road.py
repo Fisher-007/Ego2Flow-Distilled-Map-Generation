@@ -30,7 +30,6 @@ def assemble_candidate(scene, spec, out, conditions=None):
     points = np.asarray(report['centerline_xy_enu_m'])
     t = np.r_[0,np.cumsum(np.linalg.norm(np.diff(points,axis=0),axis=1))];t /= t[-1]
     aligned = points+(1-t[:,None])*(ends[0,:2]-points[0])+t[:,None]*(ends[1,:2]-points[-1])
-    # Fit a low-frequency interior shape with fixed source endpoints.
     knots = np.linspace(0,1,5)
     selected = np.column_stack([np.interp(knots,t,aligned[:,i]) for i in range(2)])
     base = BoundaryShape(ends[:,:2],tangents,knots,np.zeros((3,2)))
@@ -112,7 +111,7 @@ def main():
     loading = {'configured_checkpoint':str(configured_checkpoint),'read_checkpoint':str(read_checkpoint),
         'configured_autoencoder':str(configured_autoencoder),'read_autoencoder':str(cfg.model.autoencoder_path),
         'status':'loading','started_at_utc':time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()),
-        'scope':'Optional checkpoint read-location overrides only; model settings, cfg_ae, source conditions and sampling parameters are unchanged.'}
+        'scope':'Checkpoint paths for the configured model, autoencoder, and sampling settings.'}
     save(out/'model_loading.json',loading)
     loading_started = time.monotonic()
     model = ScenarioDreamerLDM.load_from_checkpoint(
@@ -161,7 +160,6 @@ def main():
             save(out/'execution_metrics.json',{'action':'sample','loading':loading,'post_load_action_seconds':time.monotonic()-post_load_started,'cuda_peak_allocated_gib':torch.cuda.max_memory_allocated()/2**30,'seed':spec['seed'],'reverse_steps':start+1})
             print(json.dumps(review_input,indent=2))
         return
-    # Read the requested latent-repair parameters.
     revision = spec['revision']
     saved = torch.load(out/'sample_latents.pt',map_location=model.device,weights_only=True)
     if not torch.equal(saved['ids'],data['lane'].ids): raise ValueError('Source lane order changed')

@@ -61,8 +61,6 @@ def rebase(condition,old_condition,raw,old_raw,previous,previous_review,toleranc
             if port in fixed_points:fixed_error=max(fixed_error,float(np.linalg.norm(points[index,:2]-fixed_points[port])))
         q['centerline']=np.c_[points[:,:2],z].tolist();outputs.append(q)
     if fixed_error>1e-6:return None,dict(passed=False,status='previous_curve_fixed_port_mismatch',maximum_fixed_xy_error_m=fixed_error)
-    # XY controls, sampled points and their measured envelope/curvature remain
-    # exactly the prior accepted arrays. Only Z is reconstructed then solved.
     projection=dict(solver_success=True,geometry_passed=True)
     result,report=repair(condition,dict(previous,paths=outputs,passed=False),projection)
     report.update(status='height_refresh_passed'if report['passed']else'height_refresh_requires_feedback',

@@ -79,7 +79,6 @@ def main():
         source_road=next(r for r in scene['roads'] if r['id']==access['source_road'])
         line=np.array([v[:2] for v in source_road['reference_line']])
         if 'interior_distance_m' in access:
-            # Restore the observed service-road mouth.
             nearest=int(np.argmin(np.linalg.norm(line-mid,axis=1)))
             other=nearest+1 if nearest<len(line)-1 else nearest-1
             forward=line[other]-line[nearest];forward/=np.linalg.norm(forward)
@@ -113,7 +112,6 @@ def main():
     write_json(out/'access_ground.json',ground_reports)
     triangles=np.concatenate([np.asarray(m['vertices'])[m['faces']] for m in roads['meshes']])
     polys=shapely.polygons(triangles[:,:,:2]);road_tree=shapely.STRtree(polys)
-    # Consume each compiled graph selection. Known road faces remain unchanged.
     for access in observed_accesses(spec):
         polygon=shapely.Polygon(access['polygon_local_xy_m'])
         missing=shapely.difference(polygon,footprint)
@@ -124,7 +122,6 @@ def main():
         if access.get('ground_fit'):
             model=access['ground_fit']
             measured=np.c_[xy-np.array(model['center_xy_m']),np.ones(len(xy))]@np.array(model['coefficients'])
-            # Use road heights at contacts and measured ground heights inside the patch.
             weight=np.clip(np.linalg.norm(xy-near,axis=1)/.75,0,1)
             z=z*(1-weight)+measured*weight
         vertices=np.c_[xy,z];faces=np.arange(len(vertices)).reshape(-1,3)
@@ -139,7 +136,6 @@ def main():
     write_json(out/'road_meshes.json',roads);write_json(out/'scene.json',scene)
     with (out/'terrain_build.log').open('w') as log, contextlib.redirect_stdout(log):
         prepare_terrain(scene,roads,out)
-    # Fit road-relative curb profiles along the open access mouth.
     terrain=json.loads((out/'terrain_mesh.json').read_text());cfg=spec['streetside']
     tris=np.concatenate([np.asarray(m['vertices'])[m['faces']] for m in roads['meshes']])
     road_polys=shapely.polygons(tris[:,:,:2]);road_tree=shapely.STRtree(road_polys);union=shapely.union_all(road_polys)

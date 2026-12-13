@@ -7,7 +7,6 @@ import sys
 
 
 def source_routes(directory):
-    """Read prepared routes by their data, excluding reports in the same folder."""
     rows = []
     for path in sorted(directory.glob('*.json')):
         source = json.loads(path.read_text())

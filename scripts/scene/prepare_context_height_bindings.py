@@ -134,7 +134,8 @@ def main():
         retained_source_omissions=retained_omissions,
         context_partition_reuse={} if replacement_dependency else reuse,
         passed=not unresolved and all(x['nominal_height_unchanged'] for x in buildings),
-        scope='Bind only inferred vertical context support. Retain source XY, source identities, existing detail/materials, observed canopy tops and observed control face/head poses. Actual native application and visual/driving review remain separate.')
+        scope='Estimated vertical support with source positions, materials, crown tops, and control poses fixed. Apply the '
+              'changes and check driving views in CARLA.')
     a.output.mkdir(parents=True, exist_ok=True)
     (a.output / 'bindings.json').write_text(json.dumps(result, indent=2) + '\n')
     (a.output / 'conditions.json').write_text(json.dumps(bound, indent=2) + '\n')

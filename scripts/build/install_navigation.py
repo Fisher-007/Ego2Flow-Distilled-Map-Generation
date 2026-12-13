@@ -1,4 +1,4 @@
-"""Attach reviewed native navigation to a copy of an existing physical map."""
+"""Add navigation data to a copy of the native map."""
 import argparse
 import json
 import os

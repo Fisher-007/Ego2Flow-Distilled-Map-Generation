@@ -13,13 +13,11 @@ MATERIAL_NAMES = ("road", "terrain", "building", "road_edge")
 
 
 def configure_in_editor(output, asset_root=ASSET_ROOT):
-    """Update material inputs through the Unreal Python API."""
     import unreal
 
     library = unreal.MaterialEditingLibrary
 
     def inputs(material, stage):
-        # Read scalar overrides through UMaterial's public text exporter.
         exported = Path(output).parent / (material.get_name() + "_" + stage + ".t3d")
         task = unreal.AssetExportTask()
         task.object, task.filename = material, str(exported)
@@ -56,7 +54,6 @@ def configure_in_editor(output, asset_root=ASSET_ROOT):
                 elif node is not None:
                     entry["effective_value"] = entry.get("node_value")
                 else:
-                    # Defaults for unconnected material inputs.
                     entry["effective_value"] = default
                     entry["value_source"] = "UE4.26 unconnected material input default"
             result[name] = entry
@@ -72,7 +69,6 @@ def configure_in_editor(output, asset_root=ASSET_ROOT):
         if not isinstance(material, unreal.Material):
             raise RuntimeError("Expected generated Material: " + path)
         before = inputs(material, "before")
-        # UseConstant overrides connected material nodes.
         if any(before[key]["use_constant"] for key in ("roughness", "metallic")):
             raise RuntimeError("Material has a constant input override; no change made: " + path)
         for row, (property_name, value) in enumerate((("roughness", 1.0), ("metallic", 0.0))):
@@ -100,12 +96,11 @@ def configure_in_editor(output, asset_root=ASSET_ROOT):
         raise RuntimeError("No generated surface materials found in " + asset_root)
     report = {"asset_root": asset_root, "materials": records, "absent_material_names": absent, "passed": True,
               "reason": "UE4 FBX import preserves the diffuse color but drops Blender's untextured roughness scalar",
-              "scope": "Saved material graph inputs; Linux shader prewarm and rendered appearance require separate verification"}
+              "scope": "Saved material inputs. Verify shaders and appearance after prewarming."}
     Path(output).write_text(json.dumps(report, indent=2) + "\n")
 
 
 def run_material_setup(carla_root, engine_root, output, cpu_set, env=None, asset_root=ASSET_ROOT):
-    """Run the scoped editor operation; also used between import and assembly."""
     carla_root, engine_root, output = (Path(p).expanduser().resolve() for p in (carla_root, engine_root, output))
     output.mkdir(parents=True, exist_ok=True)
     result = output / "materials.json"
@@ -130,7 +125,6 @@ def run_material_setup(carla_root, engine_root, output, cpu_set, env=None, asset
     (output / "command.json").write_text(json.dumps(command, indent=2) + "\n")
     with (output / "materials.stdout.log").open("w") as log:
         subprocess.run(command, env=environment, stdout=log, stderr=subprocess.STDOUT, check=True)
-    # UE Python commandlets may exit zero even after a Python exception.
     if not result.is_file() or not json.loads(result.read_text())["passed"]:
         raise RuntimeError("Material setup did not complete; inspect " + str(output / "materials.stdout.log"))
     return result

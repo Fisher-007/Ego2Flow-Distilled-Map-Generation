@@ -1,6 +1,8 @@
 """Apply a saved CARLA weather profile to a running map."""
 import argparse
 import json
+import math
+import time
 from pathlib import Path
 
 
@@ -13,6 +15,30 @@ def apply(world, profiles, profile_id):
     world.set_weather(weather)
     return dict(profile=profile_id, map=world.get_map().name,
                 weather=profile['weather'], scope=profile['scope'])
+
+
+def weather_readback(weather, requested):
+    actual = {key: float(getattr(weather, key)) for key in requested}
+    matches = all(math.isclose(actual[key], float(wanted), rel_tol=1e-6, abs_tol=1e-6)
+                  for key, wanted in requested.items())
+    return dict(requested=dict(requested), actual=actual, matched=matches)
+
+
+def settle_capture_weather(world, requested, timeout_s):
+    weather = world.get_weather()
+    result = weather_readback(weather, requested)
+    if result['matched']:
+        return
+    for key, value in requested.items():
+        setattr(weather, key, float(value))
+    world.set_weather(weather)
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        world.tick()
+        result = weather_readback(world.get_weather(), requested)
+        if result['matched']:
+            return
+    raise RuntimeError(f'CARLA weather did not reach the source-view settings before exposure: {result}')
 
 
 def main():

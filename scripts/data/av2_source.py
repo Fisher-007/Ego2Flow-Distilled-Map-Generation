@@ -1,38 +1,18 @@
-"""Reusable source and generation routines for map construction."""
+"""List AV2 sensor logs and locate their city maps."""
 
 import argparse
-
-
 from concurrent.futures import ThreadPoolExecutor
-
-
 import json
-
-
 from pathlib import Path
-
-
 import subprocess
-
-
 from urllib.parse import urlencode
-
-
 from urllib.request import urlopen
-
-
 import xml.etree.ElementTree as ET
 
 
 S3 = "https://argoverse.s3.amazonaws.com/"
-
-
 PREFIX = "datasets/av2/sensor/train/"
-
-
 NS = {"s": "http://s3.amazonaws.com/doc/2006-03-01/"}
-
-
 CITIES = {
     "ATX": "Austin",
     "DTW": "Detroit",
@@ -44,7 +24,6 @@ CITIES = {
 
 
 def listing(prefix, delimiter=None):
-    """Read all pages without including unneeded object metadata."""
     params = {"list-type": "2", "prefix": prefix}
     if delimiter:
         params["delimiter"] = delimiter

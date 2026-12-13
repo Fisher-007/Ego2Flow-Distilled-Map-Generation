@@ -1,8 +1,4 @@
-"""Build parallel zebra bars within AV2 crossing boundaries.
-
-Select a common axis from nearby driving lanes and project the bars onto
-native road collision surfaces.
-"""
+"""Build parallel zebra bars within AV2 crossing boundaries."""
 import argparse
 import json
 import math
@@ -15,7 +11,6 @@ from map_generation.crossing_markings import zebra_paint
 
 
 def upward_faces(vertices, faces):
-    """Orient road paint toward +Z in ENU before Blender/UE coordinate conversion."""
     faces = np.asarray(faces, dtype=int).reshape(-1, 3).copy()
     triangles = np.asarray(vertices)[faces]
     normal_z = np.cross(triangles[:, 1]-triangles[:, 0],
@@ -26,7 +21,6 @@ def upward_faces(vertices, faces):
 
 
 def nearby_axis(native, samples, normal, cache):
-    """At junctions, check nearby driving lanes beyond the single nearest turn."""
     import carla
     from scipy.spatial import cKDTree
     if not cache:
@@ -52,7 +46,6 @@ def nearby_axis(native, samples, normal, cache):
 
 
 def clip_supported_faces(points, heights, faces, query_height):
-    """Clip partial cells at the road boundary instead of dropping whole triangles."""
     vertices = [list(p)+[float(h)] for p, h in zip(points, heights)]
     result = []
     edge_vertices = {}
@@ -108,7 +101,7 @@ def prepare(world, scan, source_report, state, output, minimum_fan_deg=8.,
         if record['native']['mesh'] not in active:
             continue
         spec = settings[record['source_id']]
-        if spec['pattern'] != 'zebra' or 'bar_direction_xy' in spec:
+        if spec['pattern'] != 'zebra' or 'bar_direction_xy' in spec or 'bars' in spec:
             continue
         pts = np.asarray(record['points'], float)
         vertical_offset = 0.
@@ -175,7 +168,8 @@ def prepare(world, scan, source_report, state, output, minimum_fan_deg=8.,
         name = record['mesh_name'].removeprefix('markings_')+'_parallel'
         meshes.append(dict(id=name, color='white', vertices=vertices.tolist(), faces=faces.tolist(),
                            semantic_class='RoadLines', collision_required='NoCollision', cast_shadow_required=False))
-        # Remove unused vertices with missing support before serialization/export.
+        if 'material_rgba' in spec:
+            meshes[-1]['material_rgba'] = spec['material_rgba']
         used, mapped = np.unique(faces, return_inverse=True)
         meshes[-1].update(vertices=vertices[used].tolist(), faces=mapped.reshape(-1, 3).tolist())
         previous.append(dict(mesh=record['native']['mesh']))

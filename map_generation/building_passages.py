@@ -1,4 +1,4 @@
-"""Realize source-supported vehicle space inside coarse building masses."""
+"""Carve vehicle passages through building meshes."""
 from collections import defaultdict
 from copy import deepcopy
 import re
@@ -29,7 +29,6 @@ def passage_evidence(lane):
 
 
 def open_deck_evidence(lane):
-    """An explicitly uncovered parking level supplies an open-sky cue."""
     tags=lane.get('source_tags',{})
     if tags.get('covered')!='no' or 'level' not in tags:return None
     try:level=float(tags['level'])
@@ -39,7 +38,6 @@ def open_deck_evidence(lane):
 
 
 def tagged_lower_envelope(building):
-    """Height evidence for an elevated building part, with level assumptions."""
     tags = building['tags']
     height = height_metres(tags.get('min_height'))
     source = 'OSM min_height' if height is not None else None
@@ -64,7 +62,6 @@ def tagged_lower_envelope(building):
 
 
 def eligible_vehicle_height(scene, lane_id, default_height_m=2.2):
-    """Read the vehicle-height limit recorded for the route."""
     records=[c for c in scene.get('vehicle_height_conditions',[])
              if lane_id in c['lane_ids']]
     if not records:return float(default_height_m),None
@@ -73,17 +70,12 @@ def eligible_vehicle_height(scene, lane_id, default_height_m=2.2):
 
 
 def vehicle_sweep(points, length_m, width_m):
-    """Body space along segments and a finite neighbourhood of each turn.
-
-    A coarse polyline corner represents a moving heading transition. Sweep
-    its intermediate headings over the adjacent half-body-length reaches,
-    clipped to the source segments. This constructs conservative access space;
-    actual steering and pavement support remain native driving checks.
-    """
     points=np.asarray(points)[:,:2];segments=np.diff(points,axis=0)
     lengths=np.linalg.norm(segments,axis=1);valid=lengths>1e-7
     starts=points[:-1][valid];ends=points[1:][valid];directions=segments[valid]/lengths[valid,None]
     lengths=lengths[valid]
+    stations = np.r_[0., np.cumsum(lengths)]
+    path = np.vstack((starts[:1], ends))
     parts=[];half_length=length_m/2;half_width=width_m/2
     for a,b,d in zip(starts,ends,directions):
         parts.append(LineString([a-half_length*d,b+half_length*d]).buffer(half_width,cap_style='flat'))
@@ -91,9 +83,12 @@ def vehicle_sweep(points, length_m, width_m):
         yaw0=np.arctan2(directions[i-1,1],directions[i-1,0])
         turn=(np.arctan2(directions[i,1],directions[i,0])-yaw0+np.pi)%(2*np.pi)-np.pi
         if abs(turn)<1e-7:continue
-        c=starts[i]
-        centers=[c-directions[i-1]*min(half_length,lengths[i-1]),c,
-                 c+directions[i]*min(half_length,lengths[i])]
+        lo = max(0., stations[i] - half_length)
+        hi = min(stations[-1], stations[i] + half_length)
+        interior = path[stations.searchsorted(lo, side='right'):stations.searchsorted(hi)]
+        ends_xy = np.column_stack([np.interp([lo, hi], stations, axis) for axis in path.T])
+        reach = LineString(np.vstack((ends_xy[0], interior, ends_xy[1])))
+        centers = np.asarray(reach.simplify(1e-9).coords)
         for yaw in yaw0+np.linspace(0,turn,max(2,int(np.ceil(abs(turn)/np.deg2rad(5)))+1)):
             d=np.array([np.cos(yaw),np.sin(yaw)]);n=np.array([-d[1],d[0]])
             offsets=[a*half_length*d+b*half_width*n for a,b in [(-1,-1),(1,-1),(1,1),(-1,1)]]
@@ -104,12 +99,6 @@ def vehicle_sweep(points, length_m, width_m):
 
 def realize(scene, default_clearance_m=4.5, lateral_margin_m=.3,
             vehicle_length_m=4.8,vehicle_width_m=2.2):
-    """Retain covered/indoor routes and source-tagged open parking decks.
-
-    Connected seams inherit the same local access space. Covered routes keep
-    upper masses; parking deck support comes from source road surfaces. Missing
-    headroom uses a recorded geometry prior. A maxheight tag is an access rule.
-    """
     lanes = {l['id']: l for l in scene['fusion_map']['lanes']}
     canonical = scene.get('building_passage_source_buildings', [])
     parents = {b['id'] for b in canonical}
@@ -124,7 +113,6 @@ def realize(scene, default_clearance_m=4.5, lateral_margin_m=.3,
                 links[target].add(lane['id'])
     tagged = {k: evidence for k,l in lanes.items()
               if (evidence:=passage_evidence(l) or open_deck_evidence(l)) is not None}
-    # Source-selected entrances define swept openings at facade terminals.
     seeds=list(tagged.items())
     for condition in scene.get('building_access_conditions', []):
         way_ids=set(map(str,condition.get('osm_way_ids',[])))
@@ -150,7 +138,6 @@ def realize(scene, default_clearance_m=4.5, lateral_margin_m=.3,
             tags=building['tags']
             if open_top and not explicit and not(tags.get('parking')=='multi-storey' or tags.get('building')=='parking'):
                 continue
-            # Use the full road-width envelope to identify covered facade contacts.
             if not explicit and source_pavement.intersection(shapes[i]).area < .01:
                 continue
             selected = {key}
@@ -175,17 +162,12 @@ def realize(scene, default_clearance_m=4.5, lateral_margin_m=.3,
                 road = lanes[other]; points = np.asarray(road['centerline'])
                 envelope = LineString(points[:, :2]).buffer(road['width_m'] / 2 + lateral_margin_m,
                                                             cap_style='square', join_style='round')
-                # The centre can occupy the legal lateral portion of this
-                # carriageway. Sweep the body over that portion, including
-                # the front/rear corners at source heading changes.
                 body=vehicle_sweep(points,vehicle_length_m,max(vehicle_width_m,road['width_m']))
                 envelope=envelope.union(body.buffer(lateral_margin_m))
                 envelopes.append(envelope)
-                # Use local road points, including the nearest boundary point.
                 inside = np.array([shapes[i].distance(Point(p[:2])) <= road['width_m']
                                    for p in points])
                 heights.extend(points[inside, 2].tolist())
-                # Interpolate entry and exit heights where sparse segments cross a building.
                 path = LineString(points[:, :2])
                 station = np.r_[0., np.linalg.norm(np.diff(points[:, :2], axis=0), axis=1).cumsum()]
                 contact = path.intersection(shapes[i].buffer(road['width_m']))
@@ -236,9 +218,8 @@ def realize(scene, default_clearance_m=4.5, lateral_margin_m=.3,
                 original_roof_z_m=building['roof_z_m'],conditioned_bottom_z_m=bottom,
                 conditioned_roof_z_m=roof,retained_upper_storey_thickness_m=upper_thickness,
                 reason='Explicit source tunnel/elevated-part condition resolves inferred ground reference and nominal storey heights; source footprint, levels and measured height tags remain unchanged.',
-                scope='Inferred geometry, not surveyed underside/top; native review required.')
+                scope='Estimated top and underside elevations for native review.')
         if roof_structure and building['height_source'] != 'OSM height':
-            # Use source headroom to position the underside of roof-only canopies.
             roof = max(roof, bottom + .35)
             report['roof_only_construction'] = dict(
                 source_tag='building=roof', original_nominal_top_z_m=building['roof_z_m'],
@@ -247,7 +228,6 @@ def realize(scene, default_clearance_m=4.5, lateral_margin_m=.3,
                 missing='Unobserved support posts are not placed inside source road space.')
         if covered and bottom >= roof - 1e-6:
             if building.get('source_parent_support'):
-                # Retain the perimeter walls when a passage occupies the full lower slice.
                 report['lower_slice_passage'] = dict(
                     slice_top_z_m=roof, required_passage_ceiling_z_m=bottom,
                     elevated_source_part=building['source_parent_support']['elevated_part_source_id'],
@@ -255,11 +235,9 @@ def realize(scene, default_clearance_m=4.5, lateral_margin_m=.3,
             else:
                 report.update(status='requires_height_evidence', reason='Proposed clearance reaches the supplied roof')
                 result.append(building); records.append(report); continue
-        # Use a shared 0.01 mm Boolean grid to remove coincident-edge slivers before extrusion.
         grid = 1e-5
         shell = set_precision(shapes[i], grid)
         opening = set_precision(unary_union([p['geometry'] for p in proposals]), grid).intersection(shell)
-        # Extend openings by two grid cells to clear rounding slivers at facade boundaries.
         opening_cut = set_precision(opening.buffer(2 * grid), grid)
         walls = shell.difference(opening_cut)
         open_area=set_precision(unary_union([p['geometry'] for p in outdoor]),grid).intersection(shell)
@@ -267,8 +245,6 @@ def realize(scene, default_clearance_m=4.5, lateral_margin_m=.3,
         parking_structure=(building['tags'].get('parking')=='multi-storey' or
                            building['tags'].get('building')=='parking')
         if parking_structure:
-            # Represent garages with perimeter shells and source-supported openings.
-            # Construct access floors separately from their height evidence.
             shell_thickness=.35
             walls=walls.intersection(shell.difference(shell.buffer(-shell_thickness)))
             if covered:
@@ -280,12 +256,13 @@ def realize(scene, default_clearance_m=4.5, lateral_margin_m=.3,
                 floor_representation='Source road decks supply each floor and ramp; no footprint-based ground-to-deck infill is constructed.',
                 inference='Perimeter thickness and unobserved interior layout are construction assumptions. Source footprint, road identities and explicitly open decks are retained.')
         else:
+            if covered:
+                covered_area = set_precision(covered_area.buffer(2 * grid), grid).intersection(shell)
             report['building_representation']=dict(kind='solid_building_with_source_passages')
         parts=([('overhead',shell.difference(open_area),max(building['base_z_m'],bottom),roof)]
                if roof_structure else
                [('walls',walls,building['base_z_m'],roof),
                 ('overhead',covered_area.difference(open_area),bottom,roof)])
-        # Keep separate deck surfaces beneath uncovered upper aisles.
         for role, shape, base, roof in parts:
             if roof <= base and building.get('source_parent_support'):
                 continue
@@ -314,13 +291,13 @@ def realize(scene, default_clearance_m=4.5, lateral_margin_m=.3,
         vehicle_turn_reach_m=vehicle_length_m/2,
         vehicle_sweep_scope='Body space along source polylines and intermediate headings over each adjacent half-body-length turn reach, including legal lateral centre positions and the declared side margin. Connected internal movements and short untagged approaches within body reach inherit the passage condition. This is a conservative construction envelope; steering feasibility and actual tracking require native driving.',
         tagged_lanes=len(tagged), changed_buildings=sum(r['status']=='constructed_pending_native_review' for r in records),
-        scope='Source-tagged covered or indoor routes, plus explicitly uncovered nonnegative-level roads in parking structures. Source footprint and remaining masses retained; physical headroom and deck geometry remain inferred and require native driving review.')
+        scope='Covered routes and open parking decks from source tags. Check estimated clearances and deck heights by '
+              'driving the native map.')
     output['building_passage_review'] = report
     return output, report
 
 
 class BuildingVolumes:
-    """Query building solids within a supplied vehicle-height envelope."""
     def __init__(self, buildings):
         self.buildings = buildings
         self.shapes = [Polygon(b['exterior'], b['holes']) for b in buildings]
@@ -336,7 +313,6 @@ class BuildingVolumes:
         station=np.r_[0.,np.linalg.norm(np.diff(points[:,:2],axis=0),axis=1).cumsum()]
         relevant=[]
         for i in ids:
-            # Evaluate road height only where its width envelope intersects the building.
             contact=line.intersection(self.shapes[i].buffer(width/2))
             coordinates=get_coordinates(contact)
             if not len(coordinates):continue

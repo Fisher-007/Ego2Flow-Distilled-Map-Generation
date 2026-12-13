@@ -85,7 +85,7 @@ def main():
     groups=group_regions(scene,findings,a.margin)
     result=dict(source_scene=str(a.scene),geometry_review=str(a.geometry_review),margin_m=a.margin,regions=groups,
         status='agent_region_review_pending',
-        scope='Coupled inference regions; source topology, vehicle permissions and AV2 geometry remain hard constraints. No source lane is removed by this proposal.')
+        scope='Candidate groups preserve AV2 geometry, source connectivity, and access rules.')
     a.output.parent.mkdir(parents=True,exist_ok=True);a.output.write_text(json.dumps(result,indent=2)+'\n')
     print(dict(regions=len(groups),seed_seams=sum(len(r['seed_seams']) for r in groups),
         maximum_mutable_lanes=max(r['mutable_lane_count'] for r in groups),

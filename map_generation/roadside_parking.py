@@ -34,7 +34,6 @@ def add_pavement(scene, roads, protected, visible, width=2.7):
             continue
         way = str(source['id']).split(':')[-1]
         lane_ids={key for key,lane in lanes.items() if lane.get('edge_id','').lstrip('-').split('#')[0]==way}
-        # Extend source parking attributes through confirmed coarse/fine connections.
         connectors={key for key,lane in lanes.items() if key.startswith('seam:') and
                     (set(lane.get('successors',[])) & lane_ids or
                      any(key in lanes[k].get('successors',[]) for k in lane_ids))}
@@ -66,13 +65,12 @@ def add_pavement(scene, roads, protected, visible, width=2.7):
             'sides': sides, 'inferred_width_m': width, 'area_m2': region.area,
             'source_connected_seam_ids':sorted(connectors),
             'geometry': shapely.to_geojson(region),
-            'scope': 'Physical parking pavement outside retained observation/access regions; side/use from OSM, width inferred. No new route or temporal parking regulation.'})
+            'scope': 'Parking surface outside observed access areas, with OSM side and use tags and an estimated width.'})
         occupied = occupied.union(region)
     return {'regions': records, 'source_vehicle_states_changed': False, 'navigation_lanes_added': False}
 
 
 def footprint_review(xy_corners, parking, pavement=None):
-    """Measure native vehicle-body occupancy over pavement footprints."""
     body = shapely.Polygon(xy_corners)
     regions = [(r['id'], shapely.from_geojson(r['geometry'])) for r in parking['regions']]
     matches = [(key, body.intersection(poly).area/body.area) for key, poly in regions if body.intersects(poly)]
@@ -91,12 +89,6 @@ def footprint_review(xy_corners, parking, pavement=None):
 
 
 def junction_pavement(scene, roads, parking, protected, visible):
-    """Separate parking keep-clear zones from physical junction pavement.
-
-    A parking exclusion at an existing junction must not create a raised
-    sidewalk tongue inside its inferred paved envelope. This supplies ground
-    support only; the parking polygons and legal navigation remain unchanged.
-    """
     meshes=roads['meshes'];lanes={l['id']:l for l in scene['fusion_map']['lanes']}
     shape=lambda m:shapely.union_all(shapely.polygons(np.asarray(m['vertices'])[m['faces']][:,:,:2]))
     pavement=shapely.union_all([shape(m) for m in meshes])

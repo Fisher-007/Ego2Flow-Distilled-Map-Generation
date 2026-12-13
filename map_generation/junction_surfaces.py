@@ -1,4 +1,4 @@
-"""Source-supported physical ground for AV2 junctions and reviewed shared spaces."""
+"""Build pavement for AV2 junctions and shared spaces."""
 
 from pathlib import Path
 import json
@@ -25,7 +25,6 @@ def query_surface(triangles, xy, tree=None, allow_missing=False):
 
 
 def contact_segments(domain, kept_native):
-    """Use actual shared edges, with heights from the unchanged lane triangles."""
     rows = []
     for mesh in kept_native:
         tri = mesh_triangles(mesh)
@@ -43,7 +42,6 @@ def contact_segments(domain, kept_native):
 
 
 def component_contacts(domain, contacts):
-    """Clip a shared cap to this component, excluding corner-only neighbors."""
     rows=[]
     for row in contacts:
         cap=np.asarray(row['xyz']);direction=cap[1,:2]-cap[0,:2]
@@ -59,7 +57,6 @@ def component_contacts(domain, contacts):
 
 
 def raster_grid(domain, ground, frame, registration=None, reference_z=0., boundary_support=None):
-    """Sample official 0.3 m cell centers; interpolate only finite grid support."""
     sim = ground.array_Sim2_city
     if not np.allclose(sim.R, np.eye(2)):
         raise ValueError("The AV2 raster grid must be axis aligned")
@@ -98,7 +95,6 @@ def raster_grid(domain, ground, frame, registration=None, reference_z=0., bounda
             return query_surface(triangles3,np.asarray(points),support_tree,allow_missing=True)
         triangles=triangles3[:,:,:2]
         if boundary_support is not None:
-            # Complete the footprint grid using measured raster and boundary heights.
             xx,yy=np.meshgrid(np.arange(bounds[0,0]-.3,bounds[1,0]+.6,.3),
                               np.arange(bounds[0,1]-.3,bounds[1,1]+.6,.3))
             ix=np.arange(xx.size).reshape(xx.shape)
@@ -129,7 +125,6 @@ def raster_grid(domain, ground, frame, registration=None, reference_z=0., bounda
         missing=~np.isfinite(values)
         if missing.any() and boundary_support is not None:
             values[missing] = support_interp(requested[missing])
-            # Allow sub-micrometer hull roundoff when querying the measured triangulation.
             retry = np.flatnonzero(~np.isfinite(values))
             if len(retry):
                 hull = shapely.MultiPoint(unique).convex_hull
@@ -152,7 +147,6 @@ def raster_grid(domain, ground, frame, registration=None, reference_z=0., bounda
 
 
 def join_contacts(xy, base_z, contacts, height, distance, absolute_target=False, contact_height=None, coincident_contact_limit_m=1e-6):
-    """Match shared-edge heights, then fade their residual inside the junction."""
     targets, gaps, deltas = [], [], []
     for row in contacts:
         cap = np.asarray(row["xyz"])
@@ -182,7 +176,6 @@ def join_contacts(xy, base_z, contacts, height, distance, absolute_target=False,
     correction[active] = ((weights[:, active] * deltas[:, active]).sum(axis=0) /
                           weights[:, active].sum(axis=0)) * (1 - 3*fade**2 + 2*fade**3)
     result = base_z + correction
-    # Require matching height values at shared lane-cap endpoints.
     max_contact_conflict = 0.
     resolved_contacts = 0
     max_resolved_gap = 0.
@@ -197,7 +190,6 @@ def join_contacts(xy, base_z, contacts, height, distance, absolute_target=False,
         if actual_contact_z is not None:
             result[j] = actual_contact_z[index]
         elif disagreement > 1e-6:
-            # Use the midpoint to minimize the maximum residual to the two retained edges.
             result[j] = (values.min() + values.max()) / 2
             resolved_contacts += 1
             max_resolved_gap = max(max_resolved_gap, disagreement / 2)
@@ -215,7 +207,6 @@ def join_contacts(xy, base_z, contacts, height, distance, absolute_target=False,
 
 def ground_junctions(scene, roads, report, original_meshes, map_dir=None, transition_distance=2., data_root=None, shared_surface_review=None,
                      geometry_output=None, resume_geometry=None):
-    """Realize reviewed same-level source footprints as one physical ground layer."""
     native = [m for m in roads["meshes"] if m.get("kind") == "av2_boundary_surface"]
     shared_ids=set((shared_surface_review or {}).get('source_lane_ids',[]))
     keep_native = [m for m in native if not m["is_intersection"] and m['source_lane_id']not in shared_ids]
@@ -232,7 +223,6 @@ def ground_junctions(scene, roads, report, original_meshes, map_dir=None, transi
     closure_footprints = [(m, shapely.union_all(shapely.polygons(mesh_triangles(m)[:, :, :2])))
                           for m in internal_closures]
     closure_polygons = [shapely.polygons(mesh_triangles(m)[:, :, :2]) for m in internal_closures]
-    # Use the shared layer for successor-closure heights and record subthreshold triangle area.
     closure_area, numerical_area = 0., 0.
     for polygons in closure_polygons:
         areas = shapely.area(polygons)
@@ -259,8 +249,6 @@ def ground_junctions(scene, roads, report, original_meshes, map_dir=None, transi
     for index, part in enumerate([] if prior_geometry else shapely.get_parts(domain)):
         if part.geom_type != "Polygon":
             continue
-        # Use the same area cutoff as raster_grid's retained triangles.
-        # A whole sub-cutoff component cannot contain a retained face.
         if part.area <= 1e-12:
             numerical_components.append(dict(component=index, area_m2=part.area,
                 bounds_xy_m=list(part.bounds), footprint_wkt=part.wkt))
@@ -270,7 +258,6 @@ def ground_junctions(scene, roads, report, original_meshes, map_dir=None, transi
                       if part.intersects(polygon)]
         closure_source_ids = []
         if not source_ids:
-            # Assign detached closure caps to their recorded source endpoints.
             for closure, polygon in closure_footprints:
                 if part.distance(polygon) <= 1e-7:
                     closure_source_ids.extend(source_meshes[closure[key]]["source_lane_id"]
@@ -288,7 +275,6 @@ def ground_junctions(scene, roads, report, original_meshes, map_dir=None, transi
                 for observation in lane['source_observations']:
                     path=str((Path(data_root)/observation['source']).parent)
                     candidates[path]=candidates.get(path,0.)+overlap
-            # Query all selected source rasters before assigning inferred heights.
             for source in scene.get('source_info',{}).get('assembly_review',{}).get('source_maps',[]):
                 candidates.setdefault(str((Path(data_root)/source).parent),0.)
         attempted=[]
@@ -308,8 +294,6 @@ def ground_junctions(scene, roads, report, original_meshes, map_dir=None, transi
             except ValueError as error:
                 attempted.append(dict(map_dir=selected_map,reason=str(error)))
         else:
-            # The shared-space polygons may extend beyond every ground raster.
-            # AV2 boundary XYZ is separate measured support, recorded as such.
             selected_map,area=max(candidates.items(),key=lambda r:r[1])
             ground=ground_cache[selected_map]
             registration=source_log_registration(scene,Path(selected_map).parent.name)if data_root else None
@@ -345,7 +329,6 @@ def ground_junctions(scene, roads, report, original_meshes, map_dir=None, transi
                 distances = shapely.distance(shapely.points(samples[roundoff_rows, :2]), coverage)
                 near = roundoff_rows[distances <= 1e-6]
                 if len(near):
-                    # Query adjacent edges within one micrometer for subthreshold triangles.
                     links = shapely.shortest_line(shapely.points(samples[near, :2]), coverage)
                     edge_xy = shapely.get_coordinates(links).reshape(-1, 2, 2)[:, -1]
                     actual[near] = query_surface(mesh_triangles(mesh), edge_xy)
@@ -401,7 +384,6 @@ def ground_junctions(scene, roads, report, original_meshes, map_dir=None, transi
             scope='Completed physical ground geometry; full source-center, overlap and connector checks follow.'),
             separators=(',', ':')) + '\n')
         print(f"Ground geometry saved: {geometry_output}", flush=True)
-    # Keep source endpoints on closures whose roads use shared-ground components.
     replacement_by_source = {}
     for mesh in grounded:
         polygon = shapely.union_all(shapely.polygons(mesh_triangles(mesh)[:, :, :2]))
@@ -463,13 +445,13 @@ def ground_junctions(scene, roads, report, original_meshes, map_dir=None, transi
             total_area_m2=sum(row['area_m2'] for row in numerical_components)),
         "grounded_area_m2": domain.area, "retained_nonintersection_lanes": len(keep_native),
         "retained_nonintersection_meshes_and_boundary_xyz_unchanged": all(m in meshes for m in keep_native),
-        "missing_ground_fill": "Where all selected logs lack raster interpolation support, use explicitly recorded interpolation from finite official ground and measured source boundary XYZ; no zero fill or extrapolation beyond measured support.",
+        "missing_ground_fill": "Fill gaps within measured coverage by interpolating valid ground and surveyed boundary heights.",
         "max_contact_height_gap_m": max(r["max_height_gap_m"] for component in records for r in component["interfaces"]),
         "components": records,
         "limitations": [
-            "Intersection source lane XYZ and native navigation remain unchanged; sparse virtual boundaries do not constrain this physical surface.",
-            "The official raster is 0.3 m and float16; interpolation and the recorded contact correction do not add survey accuracy.",
-            "Fine/coarse and generated connector surfaces are retained in this step. Their remaining overlap and edge-height differences require a separate local transition.",
+            "Source lane coordinates and navigation stay fixed. The surface fit excludes sparse virtual boundaries.",
+            "Ground accuracy is limited by the 0.3 m source raster and float16 precision.",
+            "Retained roads and connectors need local transitions at overlaps and height changes.",
         ],
     }
     report.update(method=details["method"], junction_ground_restoration=details,
@@ -477,13 +459,13 @@ def ground_junctions(scene, roads, report, original_meshes, map_dir=None, transi
                   native_surface_overlaps=overlaps, native_vs_retained_surface_overlaps=overlaps_retained,
                   output_mesh_count=len(meshes), native_triangles=sum(len(m["faces"]) for m in physical))
     report["limitations"] = details["limitations"] + [
-        "Physical road surface heights can depart from the old native center elevation; CARLA 0.9.16 native roll remains zero."]
-    report["shared_boundaries"]["scope"] = "Original AV2 source-boundary check; physical junction contacts are measured separately in junction_ground_restoration."
+        "The physical surface can differ from the native center elevation. CARLA 0.9.16 keeps waypoint roll at zero."]
+    report["shared_boundaries"]["scope"] = "AV2 boundaries. See junction_ground_restoration for physical contacts."
     closure = dict(roads.get('connection_closure', {}))
     if closure:
         closure['patches'] = [r for r in closure['patches'] if r['id'] not in absorbed_ids]
         closure['patch_count'] = len(closure['patches'])
         closure['absorbed_into_shared_ground'] = sorted(absorbed_ids)
     output = {**roads, "meshes": meshes, "connection_closure": closure, "av2_surface_restoration": report,
-              "surface_scope": "Retained AV2 boundary meshes unchanged; reviewed junction and shared-space unions use one source-supported physical ground layer with continuous lane contacts. OpenDRIVE unchanged."}
+              "surface_scope": "Shared ground follows measured elevations and lane contacts. AV2 boundary meshes and OpenDRIVE stay fixed."}
     return output, report, samples

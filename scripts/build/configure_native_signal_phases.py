@@ -1,8 +1,4 @@
-"""Configure signal phase groups using the configured Unreal editor.
-
-Each group specifies ``junction_id`` and ordered ``cohorts`` with ``controller_id``,
-``signal_ids``, and phase durations ``green_s``, ``yellow_s``, and ``red_s``.
-"""
+"""Configure traffic signal phases in the Unreal editor."""
 import json
 from pathlib import Path
 
@@ -58,7 +54,6 @@ def configure_phase(spec):
     existing = sorted(c.get_sign_id() for ctl in group.get_controllers()
                       for c in ctl.get_traffic_lights())
     assert existing == sorted(ids), (existing, ids)
-    # State events change display materials; preserve the saved Blueprint refs.
     materials = [(c, [c.get_material(i) for i in range(c.get_num_materials())])
                  for sid in ids for c in components[sid][0].get_components_by_class(
                      unreal.StaticMeshComponent)]
@@ -77,8 +72,6 @@ def configure_phase(spec):
     for c, mats in materials:
         for i, m in enumerate(mats):
             c.set_material(i, m)
-    # Restore saved material references before applying the new initial phase.
-    # Otherwise the prior lens materials overwrite reset_group() state events.
     group.reset_group()
     group.set_frozen_group(False)
     result = phase_snapshot([spec])[0]

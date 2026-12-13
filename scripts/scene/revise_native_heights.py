@@ -1,8 +1,4 @@
-"""Update native Z profiles after source-height feedback, preserving the road graph.
-
-Reuse accepted XY, lane widths, permissions, IDs and source station mappings.
-Only elevation rows and corresponding physical cross-section heights change.
-"""
+"""Update native Z profiles after source-height feedback, preserving the road graph."""
 import argparse,json
 from copy import deepcopy
 from pathlib import Path
@@ -13,12 +9,6 @@ from map_generation.road_builder import fit_lane,bridge_geometry,stable_elevatio
 
 
 def retain_inactive_compile_spans(before,after,inactive_ids,source_lanes=None):
-    """Carry current endpoint heights through withdrawn native placeholders.
-
-    Their internal lanes remain withdrawn from the published source graph.
-    Native movement roads still include their station spans between live caps,
-    so these temporary spans follow the current approach height corrections.
-    """
     old={l['id']:l for l in before['fusion_map']['lanes']}
     new={l['id']:l for l in after['fusion_map']['lanes']}
     links={l['id']:l for l in (source_lanes or before['fusion_map']['lanes'])}
@@ -38,11 +28,11 @@ def retain_inactive_compile_spans(before,after,inactive_ids,source_lanes=None):
         records.append(dict(source_lane_id=key,endpoint_height_changes_m=endpoints,
                             endpoint_change_spread_m=[float(np.ptp(v))for v in shifts]))
     result=dict(after,fusion_map=dict(after['fusion_map'],lanes=after['fusion_map']['lanes']+restored))
-    return result,dict(spans=records,scope='Compilation-only inactive spans; source withdrawal and final native lane restrictions remain required.')
+    return result,dict(spans=records,scope='Inactive spans for compilation. Apply source withdrawals and final lane '
+                                           'restrictions separately.')
 
 
 def retained_profile_interval(rows, low, high):
-    """Slice an existing native polynomial profile without refitting its height."""
     starts=np.asarray([r[0] for r in rows],float)
     cuts=np.r_[low,starts[(starts>low+1e-10)&(starts<high-1e-10)]]
     result=[]
@@ -54,10 +44,6 @@ def retained_profile_interval(rows, low, high):
 
 
 def add_profile_delta(original, before, after, low, high):
-    """Add the exact source polynomial change to the existing native profile.
-
-    Sum coefficients at common breakpoints to preserve contact corrections.
-    """
     tables=[np.asarray(rows,float) for rows in (original,before,after)]
     cuts=np.unique(np.concatenate([[low]]+[t[(t[:,0]>low+1e-10)&(t[:,0]<high-1e-10),0] for t in tables]))
     output=[]

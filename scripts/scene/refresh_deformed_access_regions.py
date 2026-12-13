@@ -1,4 +1,4 @@
-"""Transport reviewed inference intervals through an explicit source deformation."""
+"""Map access intervals onto the adjusted source geometry."""
 import argparse,json
 from copy import deepcopy
 from pathlib import Path

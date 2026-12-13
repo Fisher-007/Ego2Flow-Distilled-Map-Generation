@@ -1,7 +1,4 @@
-"""Export native LOD0 road triangles using the configured Unreal editor.
-
-The triangles preserve folds and overlapping road layers for paint draping.
-"""
+"""Export road triangles from the highest detail level in Unreal."""
 import json
 from pathlib import Path
 

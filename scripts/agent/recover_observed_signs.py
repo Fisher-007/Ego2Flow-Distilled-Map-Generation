@@ -1,4 +1,4 @@
-"""Recover reviewed sign faces from calibrated AV2 views into graph conditions."""
+"""Reconstruct sign faces from calibrated AV2 images."""
 import argparse
 import json
 from pathlib import Path
@@ -14,10 +14,6 @@ from scripts.assets.prepare_observed_access import triangulate
 
 def fit_vertical_rectangle(corners, poses, intrinsics, observations,
                            aspect_ratio=None, reference_face=None, depth_support=None):
-    """Fit a reviewed upright planar face jointly to calibrated image corners.
-
-    Optional aspect-ratio and shared-plane constraints come from source observations.
-    """
     from scipy.optimize import least_squares
     raw=np.asarray(corners,float)
     target=np.asarray([o['corners_uv'] for o in observations],float)

@@ -1,7 +1,4 @@
-"""Connect area routes through passenger-permitted source successors.
-
-A compact traversal tree is selected from the recorded ordered-area routes.
-"""
+"""Connect area routes through passenger-permitted source successors."""
 import argparse
 from collections import Counter
 import json

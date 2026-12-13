@@ -1,4 +1,4 @@
-"""Apply height-only refinement to generated groups with grade violations."""
+"""Correct excessive grades in generated road groups."""
 import argparse,json
 from collections import Counter
 from pathlib import Path

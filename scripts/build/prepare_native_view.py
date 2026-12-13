@@ -6,7 +6,6 @@ import shutil
 
 
 def install_editor_tools_package(project, package):
-    """Select a plugin package for the asset project while retaining stock links."""
     package = Path(package).resolve()
     if not (package / 'MapBuilderEditorTools.uplugin').is_file():
         raise ValueError('Expected a packaged MapBuilderEditorTools plugin: ' + str(package))
@@ -50,8 +49,6 @@ def main():
         (project/name).mkdir(parents=True, exist_ok=True)
     (target/'PythonAPI').symlink_to(source/'PythonAPI', target_is_directory=True)
     (target/'Import').mkdir()
-    # Import.py resolves the project root from its own location. Copy the
-    # helper scripts so package manifests are written to the target project.
     helpers = target/'Util/BuildTools'
     helpers.mkdir(parents=True)
     for path in (source/'Util/BuildTools').glob('*.py'):
@@ -59,7 +56,7 @@ def main():
     report = dict(source_carla=str(source), carla_root=str(target),
                   private=['Config', 'Content/generated packages', 'Saved', 'Intermediate', 'Import'],
                   read_only_shared=['Content/Carla', 'Binaries', 'Plugins', 'Source', 'PythonAPI'],
-                  scope='Import and render own new packages using unchanged installed engine/stock; no module rebuild or stock mutation.')
+                  scope='Per-run CARLA project with shared engine binaries and stock assets.')
     if a.editor_tools_package:
         report['editor_tools_package'] = editor_tools
         report['private'].append('Plugins directory and MapBuilderEditorTools package selection')

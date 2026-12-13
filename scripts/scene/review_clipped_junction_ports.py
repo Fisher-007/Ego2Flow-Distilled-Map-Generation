@@ -1,4 +1,4 @@
-"""Measure clipped junction ports against retained source roads for review."""
+"""Compare clipped junction endpoints with source roads."""
 import argparse,json,math
 from pathlib import Path
 from collections import defaultdict

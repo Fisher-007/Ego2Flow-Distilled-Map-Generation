@@ -37,7 +37,6 @@ def main():
         footprints[identity] = unary_union([LineString(line).buffer(2) for line in lines])
         poses = pd.read_feather(args.data_root / "sensor" / candidate["split"] / identity / "city_SE3_egovehicle.feather")
         xyz = poses[["tx_m", "ty_m", "tz_m"]].to_numpy()
-        # Pose records are read in timestamp order, including stopped windows.
         xyz = xyz[np.argsort(poses["timestamp_ns"].to_numpy())]
         paths[identity] = xyz
         records.append(dict(candidate, plot_index=index,
@@ -71,7 +70,8 @@ def main():
               "unique_numeric_lane_ids": len(lanes_by_id), "repeated_numeric_lane_ids": len(repeated),
               "lane_definition_conflicts": conflicts,
               "ego_bbox_city_xy": np.r_[all_xy.min(0), all_xy.max(0)].tolist() if len(all_xy) else None,
-              "interpretation": "Components describe observed source overlap, not OSM connectivity. Logs and repeated recordings do not define distinct Areas."}
+              "interpretation": "Components indicate overlap between source observations. Evaluate OSM connectivity and "
+                                "distinct area coverage separately."}
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output / "coverage.json").write_text(json.dumps(result, indent=2) + "\n")
     figure, axis = plt.subplots(figsize=(12, 10))

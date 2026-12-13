@@ -1,4 +1,4 @@
-"""Persist existing native signal groups in CARLA's global traffic manager."""
+"""Register signal groups with the CARLA traffic manager."""
 import argparse
 import json
 import os
@@ -10,9 +10,6 @@ MANAGER_LABEL = 'MAP_NativeSignalManager'
 
 
 def create_native_manager(unreal):
-    """Spawn the standard manager Blueprint without generating editor signals."""
-    # A native-class ActorFactory accesses the viewport in UE4 commandlets.
-    # Reuse the Blueprint factory path used by observed source signal groups.
     library = unreal.EditorAssetLibrary
     package = '/Game/MAPDevelopment/SourceControls'
     name = 'BP_NativeSignalManager'
@@ -55,10 +52,8 @@ def inspect_registry(unreal, manager):
 
 
 def register_current_level(unreal, opendrive_triggers=False):
-    """Register saved signal groups through the CARLA traffic-manager API."""
     level = unreal.EditorLevelLibrary
     managers = [a for a in level.get_all_level_actors() if isinstance(a, unreal.TrafficLightManager)]
-    # Refresh the manager registry after replacing signal groups.
     for actor in managers:
         if actor.get_actor_label() == MANAGER_LABEL:
             level.destroy_actor(actor)

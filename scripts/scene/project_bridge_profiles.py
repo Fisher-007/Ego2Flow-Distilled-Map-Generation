@@ -1,4 +1,4 @@
-"""Project source-selected bridge profiles above retained lower road surfaces."""
+"""Fit bridge profiles to approach heights and clearance constraints."""
 import argparse
 from copy import deepcopy
 import json
@@ -8,6 +8,7 @@ import numpy as np
 import shapely
 
 from map_generation.av2_surfaces import mesh_triangles
+from map_generation.bridge_decks import resolve_bridge_decks
 from map_generation.junction_surfaces import query_surface
 from scripts.scene.smooth_city_road_profiles import smooth
 
@@ -19,7 +20,6 @@ def source_ids(mesh, by_id):
                    else by_id[mesh[side + '_mesh_id']].get('source_lane_id')
                    for side in ('from', 'to'))
     return ids
-
 
 
 def record_layer_relations(scene, selection):
@@ -144,32 +144,52 @@ def project(scene, roads, selection):
         original_AV2_geometry_unchanged=result['lanes'] == scene['lanes'],
         outside_source_lanes_exact=unchanged,
         source_topology_and_permissions_unchanged=permissions,
-        scope='Local inferred source-profile projection. Physical meshes, native elevation, shared approach floors and actual driving remain dependent checks.')
+        scope='Local bridge elevation fit. Verify the meshes, native elevations, shared approaches, and driving.')
     report['passed'] = (report['minimum_clear_headroom_m'] >= selection['clear_headroom_m']-1e-4
         and report['maximum_grade'] <= selection['maximum_inferred_grade']+1e-4
         and report['maximum_source_xy_distance_m'] < 1e-6
         and report['original_AV2_geometry_unchanged'] and unchanged and permissions)
     report['recorded_layer_crossings'] = record_layer_relations(result, selection)
+    decks = result['fusion_map'].get('bridge_decks')
+    if decks and report['passed']:
+        for issue in list(decks['review']):
+            if set(issue['lane_ids']) <= editable:
+                decks['review'].remove(issue)
+                decks['profiles'].append(dict(osm_way=issue['osm_way'], lane_ids=issue['lane_ids'],
+                                              approach_lane_ids=[], preserve_source_height=True))
     result['source_bridge_profile_projection'] = report
     return result, report
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    for name in ('scene', 'roads', 'conditions', 'output'):
+    for name in ('scene', 'output'):
         p.add_argument('--'+name, type=Path, required=True)
+    p.add_argument('--roads', type=Path)
+    p.add_argument('--conditions', type=Path)
+    p.add_argument('--from-approaches', action='store_true', help='Resolve tagged decks in an existing fused scene')
     a = p.parse_args()
     read = lambda path: json.loads(path.read_text())
-    c = read(a.conditions)
-    selection = next(r['native_construction']['settings'] for r in c['native_objects']
-                     if r.get('native_construction', {}).get('kind') == 'source_bridge_profile')
-    result, report = project(read(a.scene), read(a.roads), selection)
+    scene = read(a.scene)
+    if a.from_approaches:
+        result = scene
+        decks = resolve_bridge_decks(scene)
+        report = dict(decks, passed=not decks['review'])
+        summary = dict(profiles=len(decks['profiles']), review=decks['review'])
+    else:
+        if not (a.roads and a.conditions):
+            p.error('Supply --roads and --conditions for a reviewed clearance profile')
+        c = read(a.conditions)
+        selection = next(r['native_construction']['settings'] for r in c['native_objects']
+                         if r.get('native_construction', {}).get('kind') == 'source_bridge_profile')
+        result, report = project(scene, read(a.roads), selection)
+        summary = {k:report[k] for k in ['passed', 'minimum_clear_headroom_m',
+                   'maximum_grade', 'maximum_source_xy_distance_m', 'original_AV2_geometry_unchanged',
+                   'outside_source_lanes_exact', 'source_topology_and_permissions_unchanged']}
     a.output.mkdir(parents=True, exist_ok=True)
     (a.output/'scene.json').write_text(json.dumps(result, separators=(',', ':'))+'\n')
     (a.output/'review.json').write_text(json.dumps(report, indent=2)+'\n')
-    print(json.dumps({k:report[k] for k in ['passed', 'minimum_clear_headroom_m',
-        'maximum_grade', 'maximum_source_xy_distance_m', 'original_AV2_geometry_unchanged',
-        'outside_source_lanes_exact', 'source_topology_and_permissions_unchanged']}, indent=2), flush=True)
+    print(json.dumps(summary, indent=2), flush=True)
     if not report['passed']:
         raise SystemExit('Source bridge profile requires feedback')
 

@@ -1,7 +1,4 @@
-"""Fit urban ground with a screened graph Laplacian.
-
-Road-edge heights and the retained terrain boundary provide Dirichlet constraints.
-"""
+"""Fit urban ground with a screened graph Laplacian."""
 import numpy as np
 import shapely
 from scipy.sparse import coo_matrix, diags
@@ -13,8 +10,6 @@ from .mesh_geometry import spatial_union, boundary_segments
 
 def smooth_ground(terrain, roads, selected, protected, settings, observed_z=None, road_footprint=None, close_edges=True):
     original = np.asarray(terrain['vertices'], dtype=float)
-    # Carving duplicates endpoints. Solve one height per shared XY, then return
-    # to the existing indices so UVs, topology and the observation border stay.
     xy, first, inverse = np.unique(np.round(original[:, :2], 7), axis=0,
                                    return_index=True, return_inverse=True)
     z = original[first, 2].copy()
@@ -32,8 +27,6 @@ def smooth_ground(terrain, roads, selected, protected, settings, observed_z=None
     if road_footprint is None:
         road_footprint = spatial_union(polygons, grid_size=BOOLEAN_GRID_M)
     boundary = road_footprint.boundary
-    # City outlines contain hundreds of thousands of edges. Query their
-    # spatial index while retaining the same exact nearest-boundary geometry.
     segments = boundary_segments(boundary)
     segment_tree = shapely.STRtree(segments)
     nearest_segments = segments[segment_tree.nearest(points)]
@@ -42,7 +35,6 @@ def smooth_ground(terrain, roads, selected, protected, settings, observed_z=None
     observed_values = np.asarray(observed_z)[first] if observed_z is not None else None
     observed_candidates = (np.isfinite(observed_values) & used & shapely.covered_by(points, selected)
                            if observed_values is not None else np.zeros(len(xy), dtype=bool))
-    # Apply observed ground heights only to matching terrain layers.
     ids = np.flatnonzero(active | observed_candidates)
     closest = shapely.get_coordinates(shapely.get_point(shapely.shortest_line(points[ids], nearest_segments[ids]), -1))
     road_z = surface_heights(triangles, tree, closest, 'continuous frontage road edge')
@@ -63,7 +55,6 @@ def smooth_ground(terrain, roads, selected, protected, settings, observed_z=None
         role_reports.append(dict(id=condition['id'], active_vertices=int(affected.sum()),
                                  height_m=condition['height_m'], blend_distance_m=blend))
     target[ids] = road_z + offsets
-    # Keep retained at-grade road edges as fixed height constraints.
     fixed = ~active | curb | role_fixed
     observed = np.zeros(len(xy), dtype=bool)
     support_conflicts = np.zeros(len(xy), dtype=bool)
@@ -72,7 +63,6 @@ def smooth_ground(terrain, roads, selected, protected, settings, observed_z=None
         observed = observed_candidates.copy()
         quality = settings.get('observed_ground_quality', {}).get('final_road_support')
         if quality:
-            # Check source-ground continuity against the final road boundary.
             residual = observed_values[ids] - road_z
             tolerance = quality['base_height_tolerance_m'] + quality['maximum_context_grade'] * distance[ids]
             conflicts = observed[ids] & (abs(residual) > tolerance)
@@ -131,6 +121,8 @@ def smooth_ground(terrain, roads, selected, protected, settings, observed_z=None
               'inferred_dem_in_separate_level_buffers': settings.get('infer_dem_in_separate_level_buffers', False),
               'curb_height_m': settings.get('height_m', .12),
               'road_relative_height_regions': role_reports,
-              'scope': 'Qualified source raster cells are fixed context support. Conflicting raster values remain in source files and review. Qualified observed ground supersedes inferred DEM even inside planar separate-level buffers. Remaining eligible context is inferred; road geometry, actor poses and terrain XY stay unchanged. A selected buffer-inference policy treats unobserved DEM under separate roads as context, not a measured fixed height; separate road meshes still stay out of terrain carving.'}
+              'scope': 'Fixed terrain support uses consistent source raster cells, including those near roads on other '
+                       'levels. Estimate remaining elevations from the DEM. Keep conflicting samples for review and '
+                       'separate decks out of terrain cuts. Road geometry, actor poses, and terrain XY remain fixed.'}
     terrain['report']['continuous_frontage'] = report
     return report

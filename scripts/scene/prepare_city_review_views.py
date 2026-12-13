@@ -32,7 +32,7 @@ def main():
                 jobs.append(dict(area_id=area,log_id=log.name,camera=view['camera'],
                     timestamp_ns=view['timestamp_ns'],folder=str(folder),argv=args))
     areas.sort(key=lambda r:r['area_id'])
-    (a.output/'original_views.json').write_text(json.dumps(dict(areas=areas,scope='Exact previously reviewed source images; any annotation-span correction is recorded separately.'),indent=2)+'\n')
+    (a.output/'original_views.json').write_text(json.dumps(dict(areas=areas,scope='Selected source images with annotation interval corrections recorded separately.'),indent=2)+'\n')
     (a.output/'commands.json').write_text(json.dumps(jobs,indent=2)+'\n')
     def prepare(job):
         with (Path(job['folder'])/'prepare.log').open('w') as f:

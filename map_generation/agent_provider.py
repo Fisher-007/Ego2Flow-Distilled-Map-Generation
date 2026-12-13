@@ -1,4 +1,4 @@
-"""Mailbox and HTTP message transports for construction agents."""
+"""Exchange agent requests and responses over HTTP or a file mailbox."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import json
 import mimetypes
 import os
 from pathlib import Path
+import re
 import tempfile
 import time
 from typing import Any, Protocol
@@ -17,7 +18,6 @@ from urllib.request import Request, urlopen
 
 
 class ProviderError(RuntimeError):
-    """A transport or model reply failed; preserve the original reply for review."""
 
     def __init__(self, message: str, *, raw_response: Any = None):
         super().__init__(message)
@@ -25,7 +25,6 @@ class ProviderError(RuntimeError):
 
 
 class ResponsePending(ProviderError):
-    """The request is persisted and can be resumed with the same request object."""
 
     def __init__(self, request_path: Path, response_path: Path):
         super().__init__(f"Waiting for agent response: {response_path}")
@@ -41,10 +40,12 @@ class AgentRequest:
     response_schema: dict
     response_mode: str = "json_schema"
     parameters: dict = field(default_factory=dict)
+    context_prefix_ends: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         payload = asdict(self)
-        # Mailbox readers can run from another working directory.
+        if not self.context_prefix_ends:
+            payload.pop("context_prefix_ends")
         for message in payload["messages"]:
             if isinstance(message.get("content"), list):
                 for part in message["content"]:
@@ -74,7 +75,6 @@ class AgentProvider(Protocol):
 
 
 def atomic_write_json(path: str | Path, payload: dict) -> None:
-    """Publish a whole JSON file, including responses written by mailbox workers."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     serialized = json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
@@ -101,7 +101,6 @@ def _read_json(path: Path) -> dict:
 
 
 class FileMailboxProvider:
-    """One runner publishes requests; an external agent atomically publishes replies."""
 
     def __init__(self, mailbox_dir: str | Path, *, timeout_seconds: float = 0,
                  poll_seconds: float = 0.25):
@@ -117,6 +116,7 @@ class FileMailboxProvider:
         request_path = self.mailbox_dir / "requests" / f"{request.request_id}.json"
         response_path = self.mailbox_dir / "responses" / f"{request.request_id}.json"
         payload = request.to_dict()
+        payload.pop("context_prefix_ends", None)
         if request_path.exists():
             if _read_json(request_path) != payload:
                 raise ProviderError(f"request_id {request.request_id!r} already has a different request")
@@ -142,15 +142,56 @@ class FileMailboxProvider:
             time.sleep(min(self.poll_seconds, remaining))
 
 
-def _http_messages(messages: list[dict]) -> list[dict]:
-    messages = deepcopy(messages)
+def message_input_type(messages: list[dict]) -> str:
+    for message in messages:
+        content = message.get("content")
+        if isinstance(content, list) and any(part.get("type") in {"image_file", "image_url"} for part in content):
+            return "image"
+    return "text"
+
+
+def workflow_parameters(setting: dict) -> dict:
+    parameters = setting.get("parameters", {})
+    if (setting.get("provider") == "http"
+            and (setting.get("base_url") or "").rstrip("/") == "https://api.openai.com/v1"
+            and re.fullmatch(r"gpt-6\.2-(?:astra|sol)(?:-\d{4}-\d{2}-\d{2})?", setting["model"])
+            and "prompt_cache_options" not in parameters):
+        return {**parameters, "prompt_cache_options": {"mode": "explicit"}}
+    return parameters
+
+
+def _context_messages(message: dict, prefix_ends: list[str], explicit: bool) -> list[dict]:
+    content = message["content"]
+    sections = []
+    section = {}
+    for key, value in json.loads(content[0]["text"]).items():
+        section[key] = value
+        if key in prefix_ends:
+            sections.append(section)
+            section = {}
+    sections.append(section)
+    messages = []
+    for index, section in enumerate(sections):
+        block = {"type": "text", "text": json.dumps(section, ensure_ascii=False, separators=(",", ":"))}
+        if explicit and index < len(sections) - 1:
+            block["prompt_cache_breakpoint"] = {"mode": "explicit"}
+        messages.append({"role": message["role"], "content": [block]})
+    messages[-1]["content"].extend(content[1:])
+    return messages
+
+
+def _http_messages(request: AgentRequest) -> list[dict]:
+    messages = deepcopy(request.messages)
+    if request.context_prefix_ends:
+        explicit = request.parameters.get("prompt_cache_options", {}).get("mode") == "explicit"
+        messages[1:2] = _context_messages(messages[1], request.context_prefix_ends, explicit)
     for message in messages:
         if not isinstance(message.get("content"), list):
             continue
         for index, part in enumerate(message["content"]):
             if part.get("type") != "image_file":
                 continue
-            path = Path(part["path"])
+            path = Path(part["path"]).expanduser().resolve()
             mime, _ = mimetypes.guess_type(path.name)
             if mime not in {"image/png", "image/jpeg", "image/webp", "image/gif"}:
                 raise ProviderError(f"Unsupported local image format: {path}")
@@ -169,7 +210,7 @@ def _chat_payload(request: AgentRequest) -> dict:
     if reserved.intersection(request.parameters):
         raise ValueError("parameters cannot replace model, messages, or the response contract")
     payload = {"model": request.model,
-               "messages": _http_messages(request.to_dict()["messages"]),
+               "messages": _http_messages(request),
                "stream": False, **request.parameters}
     if request.response_mode == "json_schema":
         payload["response_format"] = {"type": "json_schema", "json_schema": {
@@ -216,7 +257,6 @@ def _chat_action(request: AgentRequest, raw: dict) -> dict:
 
 
 class OpenAICompatibleProvider:
-    """Nonstreaming chat-completions HTTP transport with caller-selected endpoint/model."""
 
     def __init__(self, base_url: str, *, api_key: str | None = None,
                  timeout_seconds: float = 120):
@@ -237,7 +277,8 @@ class OpenAICompatibleProvider:
             with urlopen(wire_request, timeout=self.timeout_seconds) as reply:
                 response_text = reply.read().decode("utf-8")
                 metadata = {"transport": "chat_completions", "status": reply.status,
-                            "request_id": reply.headers.get("x-request-id")}
+                            "request_id": reply.headers.get("x-request-id"),
+                            "input_type": message_input_type(request.messages)}
         except HTTPError as error:
             body = error.read().decode("utf-8", errors="replace")
             try:

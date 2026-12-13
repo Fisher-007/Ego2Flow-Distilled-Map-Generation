@@ -1,9 +1,4 @@
-"""Drive a source route with CARLA GlobalRoutePlanner and BasicAgent.
-
-Connect to an existing simulator. Optional SUMO phase plans restore the
-original light states when the drive ends.
-"""
-
+"""Drive a planned route with CARLA BasicAgent."""
 import argparse
 from collections import Counter
 import json
@@ -25,7 +20,6 @@ def enu(location):
 
 
 def synchronous_rgb(images, frame):
-    """Require RGB from this exact tick; the camera must use sensor_tick=0."""
     while True:
         try:
             image = images.get(timeout=60)
@@ -39,11 +33,6 @@ def synchronous_rgb(images, frame):
 
 
 def compatible_waypoint(carla_map, waypoint, mapping, allowed):
-    """Resolve only geometrically identical shared-source movement samples.
-
-    GRP's DiGraph can retain another movement's entrance at a common node.
-    Match its explicit source station, not just the nearest physical position.
-    """
     import numpy as np
     if waypoint.road_id in allowed:
         return waypoint, None
@@ -76,7 +65,6 @@ def compatible_waypoint(carla_map, waypoint, mapping, allowed):
 
 
 def resolve_overlapping_movement(carla_map, waypoint, location, forward, mapping, lanes, allowed):
-    """Resolve overlapping junction movements using source entrance, position, and heading."""
     from shapely.geometry import LineString, Point
     original = mapping['roads'].get(str(waypoint.road_id), {})
     if waypoint.road_id in allowed or original.get('kind') != 'movement':
@@ -117,7 +105,6 @@ def resolve_overlapping_movement(carla_map, waypoint, location, forward, mapping
 
 
 def trace_source_successors(start, goal, allowed, line, maximum_length, step=1.0):
-    """Traverse declared native successors within the ordered source corridor."""
     from collections import deque
     from agents.navigation.local_planner import RoadOption
     from shapely.geometry import Point
@@ -160,7 +147,6 @@ def plan_route(carla_map, route, lanes, mapping, line, planner=None, vehicle_cla
     from agents.navigation.local_planner import RoadOption
     from shapely.geometry import Point
 
-    # Keep the full vehicle away from the supplied route's endpoint edges.
     start_s, end_s = 5.0, line.length - 3.0
     if end_s <= start_s:
         raise ValueError("Route is too short for the vehicle endpoint margins")
@@ -175,9 +161,7 @@ def plan_route(carla_map, route, lanes, mapping, line, planner=None, vehicle_cla
             return [meta["scene_lane_id"]]
         return [meta.get("from_lane_id"), meta.get("to_lane_id")]
 
-    # Match each waypoint to its interval in the ordered source route.
     def ordered_overlap(path):
-        # Match all source lanes within the declared route endpoints.
         return any(all(route_ids[i] == path[i-offset]
                        for i in range(max(0, offset), min(len(route_ids), offset+len(path))))
                    for offset in range(1-len(path), len(route_ids))) if path else False
@@ -228,7 +212,6 @@ def plan_route(carla_map, route, lanes, mapping, line, planner=None, vehicle_cla
     start, goal = waypoint_at(start_s), waypoint_at(end_s)
     anchors = [start]
     for lane_id in route_ids:
-        # Use external lane centers as planner via points at overlapping junction movements.
         regular = sorted((span for span in mapping['lane_to_road_intervals'][lane_id]
                           if span['junction_id'] is None and int(span['road_id']) in allowed),
                          key=lambda span: span['source_s_start_m'])
@@ -241,7 +224,6 @@ def plan_route(carla_map, route, lanes, mapping, line, planner=None, vehicle_cla
                 anchors.append(wp)
     anchors.append(goal)
     planner = planner or GlobalRoutePlanner(carla_map, sampling_resolution=1.0)
-    # Fill missing LANEFOLLOW net_vector attributes from their endpoint geometry.
     loose_end_vectors = []
     for _, _, edge in planner._graph.edges(data=True):
         if edge["type"] == RoadOption.LANEFOLLOW and edge.get("net_vector") is None:
@@ -267,8 +249,6 @@ def plan_route(carla_map, route, lanes, mapping, line, planner=None, vehicle_cla
             distance, error = line.project(p), line.distance(p)
             if wp.road_id not in allowed or error > 2.0:
                 raise ValueError("GlobalRoutePlanner left the supplied route: road %s, offset %.3f m" % (wp.road_id, error))
-            # The official trace includes the start of each graph edge, so
-            # successive via-point traces can repeat already supplied samples.
             if distance < progress + 0.05 or distance > end_s:
                 continue
             plan.append((wp, option))
@@ -328,7 +308,7 @@ def main():
               "host": args.host, "port": args.port, "fixed_delta_seconds": 0.05,
               "camera_sensor_tick_seconds": 0.0,
               "target_speed_kmh": args.speed, "route_lane_ids": route["lane_ids"],
-              "scope": "Single passenger vehicle with official BasicAgent on the supplied fine/coarse route; no background traffic or signal-policy validation"}
+              "scope": "Single-vehicle BasicAgent run on the supplied route. Signal behavior requires a separate test."}
     world = original_settings = vehicle = camera = collision_sensor = None
     signal_runner = None
     collisions, cleanup_errors, checkpoints, rows = [], [], [], []
@@ -411,7 +391,6 @@ def main():
 
         collision_sensor.listen(on_collision)
         camera_bp = blueprints.find("sensor.camera.rgb")
-        # Set TickInterval to zero for one sensor frame per world tick.
         for key, value in {"image_size_x": "640", "image_size_y": "360", "sensor_tick": "0.0"}.items():
             camera_bp.set_attribute(key, value)
         camera = world.spawn_actor(camera_bp, carla.Transform(carla.Location(x=1.5, z=2)), attach_to=vehicle)
@@ -463,8 +442,6 @@ def main():
                     if not checkpoint["passed"] and progress >= checkpoint["route_s_m"] + 3 and checkpoint["minimum_distance_m"] <= 3:
                         checkpoint.update(passed=True, frame=frame)
                         passed_now.append(checkpoint["id"])
-                # This is the red signal detected by the official BasicAgent,
-                # including before the ego enters the trigger volume itself.
                 agent_light = agent._last_traffic_light
                 waiting_red = agent_light is not None and agent_light.get_state() == carla.TrafficLightState.Red
                 if waiting_red:

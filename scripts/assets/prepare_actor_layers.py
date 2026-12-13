@@ -110,14 +110,13 @@ def main():
     counts = dict(Counter(row["role"] for row in features))
     report = {"log_id":args.log_dir.name,"scene":str(args.scene.resolve()),"anchor_timestamp_ns":args.anchor_ns,
         "log_registration":registration,
-        "classification_scope":"Offline construction using the whole observed log; not a model input or a claim of permanent parking.",
+        "classification_scope":"Offline actor classification uses the full log. Parking labels apply to the observed period.",
         "criteria":{"stationary_min_duration_s":2,"robust_motion_extent_max_m":.75,"p90_speed_max_mps":.5,
                     "driving_polygon_fraction_max":.05,"driving_polygon_clearance_min_m":.5},
-        "rules_scope":"Measurements propose actor roles. Ambiguous/brief/stopped-in-lane vehicles remain removable controllable participants, never permanent map meshes.",
+        "rules_scope":"Keep uncertain, briefly observed, and in-lane stopped vehicles as controllable actors.",
         "counts":counts,"tracks":features}
     save(args.output/"actor_layers.json", report)
     save(args.output/"anchor_snapshot.json", anchor)
-    # The exported actor context is optional run-time content, separate from the map.
     native = {r['track_uuid']:r for r in json.loads(args.native_replay.read_text())['actors']} if args.native_replay else {}
     for actor in anchor['actors']:
         if actor['track_uuid'] in native:
@@ -126,11 +125,10 @@ def main():
                                    'dimensions_lwh_m':row['blueprint_dimensions_lwh_m']}
     save(args.output/"runtime_context.json", {"source_log":args.log_dir.name,"source_timestamp_ns":args.anchor_ns,
         "log_registration":registration,
-        "scope":"Optional observed stationary background; source-time moving actors are not baked into the map.",
+        "scope":"Optional stationary context. Moving vehicles belong to the replay.",
         "parked_actors":[row for row in anchor["actors"] if row["role"] == "observed_stationary_background"],
         "traffic_initial_states":[row for row in anchor["actors"] if row["role"] in ("traffic_participant","traffic_unresolved")],
         "unresolved_static_controls":[row for row in anchor["actors"] if row["role"] == "static_control_evidence"]})
-    # Sample spaced observation times within the supplied spatial support.
     samples = []
     for timestamp in sorted({r["timestamp_ns"] for r in all_rows})[10::10]:
         pose = poses[timestamp]
@@ -158,8 +156,8 @@ def main():
             "moving_mean_speed_mps":float(np.mean(valid_speeds)) if valid_speeds else None,"actors":participants})
     save(args.output/"macro_samples.json", {"source_log":args.log_dir.name,"radius_m":50,"sample_period_s":1,
         "log_registration":registration,
-        "scope":"Observed local traffic within a moving geometric 50m disk and AV2 vehicle lanes; annotated objects only. Not full visibility, long-term demand, or a city density estimate. Sample joint count/speed/state records; do not independently mix incompatible marginals.","samples":samples})
-    # Link actor roles, source lanes, and observations in the graph.
+        "scope":"Local traffic annotations within 50 m of the moving ego vehicle on AV2 lanes. Sample counts, speeds, and "
+                "states jointly within each observation.","samples":samples})
     if not args.no_information_graph:
         from map_generation.information_graph import enrich
         nodes, edges = [], []

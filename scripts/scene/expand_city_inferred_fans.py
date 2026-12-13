@@ -42,7 +42,6 @@ def expand(scene,conditions):
                 height_source=source[0].get('height_source','retained source profile'),
                 inferred_movement_source_path=chain,source_generation_status='Complete source movement hypothesis; geometry generation and native review pending.')
             starts[chain[0]].append(key)
-        # Compare the expanded movement set with the original directed paths and permissions.
         covered={(tuple(row['source_path']))for row in paths}
         actual=set()
         def walk(chain):

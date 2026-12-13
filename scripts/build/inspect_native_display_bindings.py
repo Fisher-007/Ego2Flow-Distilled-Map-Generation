@@ -69,7 +69,7 @@ def inspect(map_path, output, label_prefixes, comparison_blueprint=None):
         material_counts=[dict(group=json.loads(k)[0], materials=json.loads(k)[1], component_count=n,
                               examples=examples[k]) for k,n in summary.most_common()],
         comparison_blueprint=comparison_blueprint,
-        scope="Read saved editor bindings plus an optional unsaved stock actor. No level or asset save; runtime emission remains a separate image check.")
+        scope="Read-only check of saved bindings and an optional stock actor. Check emission in rendered images.")
     if temporary is not None:
         level.destroy_actor(temporary)
     Path(output).write_text(json.dumps(report, indent=2)+"\n")

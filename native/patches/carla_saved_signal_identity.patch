@@ -1,0 +1,17 @@
+--- a/Unreal/CarlaUE4/Plugins/Carla/Source/Carla/Traffic/TrafficLightManager.cpp
++++ b/Unreal/CarlaUE4/Plugins/Carla/Source/Carla/Traffic/TrafficLightManager.cpp
+@@ -499,6 +499,14 @@
+   {
+     float Dist = FVector::DistSquared(Actor->GetActorLocation(), Location);
+     T * TrafficSign = Cast<T>(Actor);
++    ATrafficLightBase * SavedLight = Cast<ATrafficLightBase>(Actor);
++    if (SavedLight && SavedLight->ActorHasTag(TEXT("MAP_UseOpenDriveTriggers")))
++    {
++      UTrafficLightComponent * SavedComponent = SavedLight->GetTrafficLightComponent();
++      if (SavedComponent && SavedComponent->GetSignId() == carla::rpc::ToFString(Signal.GetSignalId()))
++        return TrafficSign;
++      continue;
++    }
+     if (Dist < MinDistance && MatchSignalAndActor(Signal, TrafficSign))
+     {
+       ClosestTrafficSign = TrafficSign;

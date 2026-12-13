@@ -1,7 +1,4 @@
-"""Add source-conditioned facade components to a solid mesh.
-
-Inputs specify world-space facade planes, floor levels, and component intervals.
-"""
+"""Add source-conditioned facade components to a solid mesh."""
 import math
 
 
@@ -51,7 +48,6 @@ def append_source_facades(vertices, faces, materials, facades, slots):
             depth = balcony["depth_m"]; thickness = balcony.get("slab_thickness_m", .18)
             rail_height = balcony.get("rail_height_m", 1.05)
             component(u0, u1, .015, depth, z-thickness, z)
-            # Thin rail members preserve the visible openings and occlusion.
             component(u0, u1, depth-.04, depth, z+rail_height-.035, z+rail_height)
             for u in (u0, u1):
                 component(u, u+.035, .04, depth, z+rail_height-.035, z+rail_height)

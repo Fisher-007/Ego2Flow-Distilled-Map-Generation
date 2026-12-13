@@ -1,9 +1,4 @@
-"""Drape AV2 paint observations over exported road triangles.
-
-Dash patterns follow Blender Driving Scenario Creator road_properties.py and
-road.get_strips_s_boundaries. GEOS handles buffering and triangulation.
-"""
-
+"""Drape AV2 paint observations over exported road triangles."""
 from collections import Counter
 import json
 
@@ -21,18 +16,26 @@ SUPPORTED = {
 
 
 def plane_heights(triangles, xy):
-    """Same triangle-plane interpolation used by build_assets.surface_heights."""
     normal = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
     return triangles[:, 0, 2] - ((xy - triangles[:, 0, :2]) * normal[:, :2]).sum(axis=1) / normal[:, 2]
 
 
-def source_surface_layers(scene, roads):
-    """Separate paint support using source road levels before XY projection.
+def upward_query_mesh(parent, region):
+    triangles = np.asarray(parent["vertices"])[np.asarray(parent["faces"], dtype=int)]
+    x0, y0, x1, y1 = region.bounds
+    lo, hi = triangles[:, :, :2].min(axis=1), triangles[:, :, :2].max(axis=1)
+    keep = (lo[:, 0] <= x1) & (hi[:, 0] >= x0) & (lo[:, 1] <= y1) & (hi[:, 1] >= y0)
+    triangles = triangles[keep]
+    normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
+    supported = np.abs(normals[:, 2]) > 1e-10
+    triangles, normals = triangles[supported], normals[supported]
+    flip = normals[:, 2] < 0
+    triangles[flip] = triangles[flip][:, [0, 2, 1]]
+    return dict(vertices=triangles.reshape(-1, 3).tolist(),
+                faces=np.arange(triangles.size // 3).reshape(-1, 3).tolist())
 
-    Connected internal movements inherit an unambiguous adjacent level.
-    At-grade building passages remain at grade. Layer tags are relational
-    identities; they are never converted into measured vertical coordinates.
-    """
+
+def source_surface_layers(scene, roads):
     lanes={l['id']:l for l in scene['fusion_map']['lanes']}
     levels={};internal=set();neighbors={k:set() for k in lanes}
     for k,lane in lanes.items():
@@ -59,7 +62,6 @@ def source_surface_layers(scene, roads):
     def source_levels(key):
         if key and key.startswith('bridge:'):
             return set().union(*(source_levels(k) for k in key[7:].split('->')))
-        # Keep the source lane's layer identity on native longitudinal partitions.
         if key not in levels and key and ':native_part:' in key:
             parent, part = key.rsplit(':native_part:', 1)
             if part.isdigit() and parent in levels:
@@ -84,13 +86,29 @@ class _UnsupportedRoadPoints(ValueError):
         self.indices = indices
 
 
+def _triangulate_supported_paint(cells, diagnostics=None):
+    try:
+        return shapely.constrained_delaunay_triangles(cells), 0, 0.
+    except shapely.errors.GEOSException:
+        if diagnostics is not None:
+            np.save(diagnostics / 'failed_paint_cells.npy', shapely.to_wkb(cells))
+        invalid = ~shapely.is_valid(cells)
+        if not invalid.any():
+            raise
+        before = shapely.area(cells[invalid]).sum()
+        repaired = cells.copy()
+        repaired[invalid] = shapely.set_precision(cells[invalid], 1e-8)
+        area_delta = float(shapely.area(repaired[invalid]).sum() - before)
+        return shapely.constrained_delaunay_triangles(repaired), int(invalid.sum()), area_delta
+
+
 class RoadSurface:
     def __init__(self, roads, region=None, diagnostics=None, resume_tiles=False):
         self.diagnostics = diagnostics
         self.resume_tiles = resume_tiles
         self.triangles = np.concatenate([
             np.asarray(mesh["vertices"], dtype=float)[np.asarray(mesh["faces"], dtype=int)]
-            for mesh in roads["meshes"] if mesh["faces"]
+            for mesh in roads["meshes"] if len(mesh["faces"])
         ])
         normals = np.cross(self.triangles[:, 1] - self.triangles[:, 0],
                            self.triangles[:, 2] - self.triangles[:, 0])
@@ -101,15 +119,12 @@ class RoadSurface:
             raise ValueError("Expected finite road triangles with upward ENU winding")
         self.polygons = shapely.polygons(self.triangles[:, :, :2])
         if region is not None:
-            # Index individual paint islands before intersecting road triangles.
             pairs = shapely.STRtree(self.polygons).query(shapely.get_parts(region), predicate='intersects')
             ids = np.unique(pairs[1])
             self.triangles, normals, self.polygons = self.triangles[ids], normals[ids], self.polygons[ids]
         self.normals = normals / np.linalg.norm(normals, axis=1)[:, None]
         self.tree = shapely.STRtree(self.polygons)
         from .mesh_geometry import spatial_union
-        # A common 0.1 micrometre footprint grid resolves coincident slivers
-        # from shared-road remeshing. Height projection uses original triangles.
         self.footprint = spatial_union(self.polygons, grid_size=1e-7)
 
     def project(self, xy):
@@ -118,9 +133,7 @@ class RoadSurface:
         missing = np.ones(len(xy), dtype=bool)
         missing[pairs[0]] = False
         if missing.any():
-            # Apply the proximity tolerance only to samples outside all road triangles.
             indices = np.flatnonzero(missing)
-            # Use a two-micrometer bound for exterior noding roundoff.
             nearby = self.tree.query(points[indices], predicate="dwithin", distance=2e-6)
             pairs = np.concatenate([pairs, np.vstack([indices[nearby[0]], nearby[1]])], axis=1)
         z = np.full(len(xy), -np.inf)
@@ -133,19 +146,12 @@ class RoadSurface:
             raise _UnsupportedRoadPoints("Clipped marking vertex has no road triangle support: " + str({
                 'count':len(failed),'xy_distance_m':np.c_[failed[order],distances[order]].tolist()}),
                 np.flatnonzero(~np.isfinite(z)))
-        # Stable parent choice at shared triangle edges; equal top heights may
-        # have different normals. No averaging with a lower overlapping road.
         chosen = np.full(len(xy), len(self.triangles), dtype=int)
         top = np.abs(values - z[pairs[0]]) <= 1e-10
         np.minimum.at(chosen, pairs[0, top], pairs[1, top])
         return np.column_stack((xy, z)), self.normals[chosen], chosen
 
     def visible_parent_patch(self, polygon):
-        """Resolve a failed paint cell by clipping each physical parent plane.
-
-        Use half-plane clipping to remove higher neighbors explicitly. This
-        avoids depending on a tiny equal-height cut joining a large noded ring.
-        """
         ids=self.tree.query(polygon,predicate='intersects')
         tri=self.triangles[ids]
         normals=self.normals[ids]
@@ -187,13 +193,10 @@ class RoadSurface:
         return triangles,np.asarray(parents,dtype=int)
 
     def cut_and_drape(self, paint, offset, _local=False):
-        """Node paint against every intersecting road edge before triangulating."""
         if paint.is_empty:
             return np.empty((0, 3, 3)), {"cells": 0, "max_interpolation_gap_m": 0.0}
         islands = shapely.get_parts(paint)
         if not _local and np.max(np.ptp(shapely.get_coordinates(paint), axis=0)) > 100.:
-            # A connected boundary stripe can span the whole city. Centroid
-            # grouping leaves that stripe unpartitioned; cut actual 100 m cells.
             bounds = np.asarray(paint.bounds).reshape(2, 2)
             low, high = np.floor(bounds / 100.).astype(int)
             tile_tree = shapely.STRtree(islands)
@@ -233,13 +236,11 @@ class RoadSurface:
                 return np.concatenate(batches), checks
         ids = np.unique(self.tree.query(islands, predicate="intersects")[1])
         parts = shapely.intersection(self.polygons[ids], paint)
-        # Extract polygon components and road-parent indices before noding paint boundaries.
         parts, owners = shapely.get_parts(parts, return_index=True)
         usable = (shapely.get_type_id(parts) == 3) & (shapely.area(parts) > 1e-12)
         parts, ids = parts[usable], ids[owners[usable]]
         if not len(parts):
             return np.empty((0, 3, 3)), {"cells": 0, "max_interpolation_gap_m": 0.0}
-        # Partition paint along road edges and equal-height lines between overlapping planes.
         pairs = shapely.STRtree(parts).query(parts, predicate="intersects")
         pairs = pairs[:, pairs[0] < pairs[1]]
         overlap = shapely.intersection(parts[pairs[0]], parts[pairs[1]])
@@ -262,18 +263,14 @@ class RoadSurface:
             radius = np.linalg.norm(np.ptp(coords, axis=0))+1.
             cut = shapely.LineString([center-radius*tangent, center+radius*tangent])
             cuts.append(shapely.intersection(cut, region))
-        # Submicron snapping collapses GEOS roundoff slivers at newly noded
-        # plane intersections. AV2 is cm-quantized; road XYZ is not modified.
         lines = shapely.union_all(shapely.set_precision([*shapely.boundary(parts), *cuts], 1e-8))
         cells = shapely.get_parts(shapely.polygonize(shapely.get_parts(lines)))
         inside = shapely.covers(paint, shapely.point_on_surface(cells))
         cells = cells[inside & (shapely.area(cells) > 1e-12)]
-        # Apply the declared precision to invalid output rings.
         invalid = ~shapely.is_valid(cells)
         area_before = shapely.area(cells[invalid]).sum()
         cells[invalid] = shapely.set_precision(cells[invalid], 1e-8)
         precision_area_delta = float(shapely.area(cells[invalid]).sum() - area_before)
-        # Clip complete cells to retain narrow paint/road holes.
         paint_tree = shapely.STRtree(shapely.get_parts(paint))
         contained = np.zeros(len(cells), dtype=bool)
         contained[paint_tree.query(cells, predicate='covered_by')[0]] = True
@@ -284,7 +281,6 @@ class RoadSurface:
             try:
                 cells[i] = cells[i].intersection(local)
             except shapely.errors.GEOSException:
-                # Use the common partition grid when re-noding rebuilt contacts.
                 if self.diagnostics is not None:
                     np.save(self.diagnostics / 'failed_cell_overlay.npy',
                             shapely.to_wkb([cells[i], local]))
@@ -293,8 +289,6 @@ class RoadSurface:
         cells = shapely.get_parts(cells)
         cells = cells[(shapely.get_type_id(cells) == 3) & (shapely.area(cells) > 1e-12)]
         clipped_cell_area = float(clip_area_before - shapely.area(cells).sum())
-        # Polygonize can fill unsupported gaps between parent boundaries.
-        # Clip each cell to the original road triangles before assigning heights.
         supported = np.zeros(len(cells), dtype=bool)
         supported[self.tree.query(cells, predicate='covered_by')[0]] = True
         support_area_before = shapely.area(cells).sum()
@@ -323,19 +317,14 @@ class RoadSurface:
             return np.empty((0, 3, 3)), {
                 'cells': 0, 'max_interpolation_gap_m': 0.,
                 'outside_road_cell_area_removed_m2': outside_road_cell_area}
-        try:
-            triangulated = shapely.constrained_delaunay_triangles(cells)
-        except shapely.errors.GEOSException:
-            if self.diagnostics is not None:
-                np.save(self.diagnostics / 'failed_paint_cells.npy', shapely.to_wkb(cells))
-            raise
+        triangulated, repaired_support_cells, support_delta = _triangulate_supported_paint(cells, self.diagnostics)
+        precision_area_delta += support_delta
         triangles, cell_indices = shapely.get_parts(triangulated, return_index=True)
         usable = shapely.area(triangles) > 1e-12
         triangles, cell_indices = triangles[usable], cell_indices[usable]
         xy = shapely.get_coordinates(triangles).reshape(-1, 4, 2)[:, :3]
         areas = shapely.area(triangles)
         longest = np.max(np.linalg.norm(xy-np.roll(xy, 1, axis=1), axis=2), axis=1)
-        # Remove subprecision triangles at height discontinuities and record their area.
         usable = 2*areas/longest > 1e-7
         sliver_count, sliver_area = int((~usable).sum()), float(areas[~usable].sum())
         xy, cell_indices = xy[usable], cell_indices[usable]
@@ -360,12 +349,10 @@ class RoadSurface:
                     'unsupported_paint_area_removed_m2': float(unsupported_area)}
             _, _, triangle_parents = self.project(xy.mean(axis=1))
         parents = np.repeat(triangle_parents, 3)
-        # Use each visible parent plane for both interior and boundary paint vertices.
         flat_xy = xy.reshape(-1, 2)
         xyz = np.column_stack((flat_xy, plane_heights(self.triangles[parents], flat_xy)))
         normals = self.normals[parents]
         original = xyz.reshape(-1, 3, 3)
-        # Check interior residuals where overlapping road planes cross within a cell.
         weights = np.asarray([[1/3, 1/3, 1/3], [.6, .2, .2], [.2, .6, .2], [.2, .2, .6]])
         samples = np.einsum("ki,nij->nkj", weights, original).reshape(-1, 3)
         substrate, _, _ = self.project(samples[:, :2])
@@ -399,6 +386,7 @@ class RoadSurface:
                               'max_before_local_repair_gap_m':raw_gap,
                               'locally_repaired_paint_triangles':int(repair.sum()),
                               "invalid_noded_cells_repaired": int(invalid.sum()),
+                              "invalid_support_cells_repaired": repaired_support_cells,
                               "partition_precision_area_change_m2": precision_area_delta,
                               "partition_overlay_grid_retries": retried_intersections,
                               "support_overlay_grid_retries": support_grid_retries,
@@ -413,12 +401,6 @@ class RoadSurface:
 
 
 def connect_reviewed_paint_lines(dissolved, groups, selections, snap_tolerance):
-    """Join only Agent-selected display boundaries across a source interface.
-
-    Source lanes and their boundaries are untouched. The finite paint-only
-    collar shares one dash station sequence; outside it original line points
-    are retained exactly.
-    """
     result=dict(dissolved); reviews=[]
     for selection in selections:
         kind=selection['mark_type']
@@ -467,7 +449,7 @@ def connect_reviewed_paint_lines(dissolved, groups, selections, snap_tolerance):
         reviews.append(dict(id=selection['id'],mark_type=kind,source_parts=selection['parts'],
             original_endpoint_gap_m=gap,blend_length_each_side_m=collar,
             joined_length_m=float(joined.length),connector_xy_m=curve.tolist(),
-            unchanged_outside_connector=True,scope='Display paint only; one explicit default pattern phase. Original source boundaries, road support and navigation unchanged.'))
+            unchanged_outside_connector=True,scope='Lane markings with a common pattern phase on the original road boundaries.'))
     return result,reviews
 
 
@@ -494,7 +476,6 @@ def build_markings(scene, roads, width=0.12, dash=3.0, gap=6.0, offset=0.002, di
     if conflicts:
         if not conditions or conditions.get('conflict_policy') != 'hold_exact_shared_conflicts':
             raise ValueError("Conflicting AV2 paint types on one boundary: " + str(conflicts))
-        # Remove unresolved shared display intervals while retaining source lane records.
         ambiguity = shapely.union_all(conflict_regions)
         held_length = float(ambiguity.length)
         dissolved = {kind: shapely.line_merge(shapely.difference(line, ambiguity))
@@ -503,10 +484,8 @@ def build_markings(scene, roads, width=0.12, dash=3.0, gap=6.0, offset=0.002, di
         dissolved, groups, (conditions or {}).get('reviewed_continuations', []), snap_tolerance)
     kinds = sorted(dissolved)
 
-    # Select complete road triangles touching the paint corridor.
     region = shapely.buffer(shapely.union_all(list(dissolved.values())), 2 * width,
                             join_style='mitre')
-    # Project source-ground paint onto its road layer, excluding overpasses.
     _, layers = source_surface_layers(scene, roads)
     surface = RoadSurface(dict(meshes=layers[0.]), region, diagnostics)
     records, meshes, paint_by_color = [], [], {}
@@ -516,7 +495,6 @@ def build_markings(scene, roads, width=0.12, dash=3.0, gap=6.0, offset=0.002, di
         lines = [line for line in shapely.get_parts(dissolved[kind]) if line.geom_type == "LineString"]
         lines.sort(key=lambda line: (line.bounds, line.length))
         for line in lines:
-            # Dash phase is a rendering parameter.
             coords = list(line.coords)
             if coords[-1] < coords[0]:
                 line = shapely.reverse(line)

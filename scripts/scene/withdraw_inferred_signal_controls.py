@@ -1,10 +1,4 @@
-"""Remove selected inferred controls from compiled OpenDRIVE.
-
-``withdraw_controls`` edits the supplied XML root and returns an updated copy
-of the combined signal-binding manifest plus the retired source records.
-Each decision names signal_id, controller_id, source_signal_id and the exact
-native_approaches as [road_id, lane_id] pairs, with its source evidence/reason.
-"""
+"""Remove selected inferred controls from compiled OpenDRIVE."""
 import copy
 import xml.etree.ElementTree as ET
 
@@ -61,7 +55,7 @@ def withdraw_controls(root, manifest, decisions):
         retired=retired, removed_signal_xml=removed,
         removed_controller_xml=removed_controllers,
         retired_execution_programs=[p for p in old_programs if p['id'] not in used_programs],
-        scope='Explicit reviewed identities only. Original source evidence is retained in report; native geometry, links, permissions and unrelated XML are not rebuilt.')
+        scope='Selected inferred controls removed from OpenDRIVE. Retain the source evidence, geometry, links, and permissions.')
     result.setdefault('reviewed_control_retirements', []).extend(retired)
     return result, report
 

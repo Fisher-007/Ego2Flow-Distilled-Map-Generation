@@ -1,4 +1,4 @@
-"""Inspect and update task-linked traffic information and construction conditions."""
+"""Inspect and update traffic graph decisions and construction conditions."""
 import argparse
 import json
 from pathlib import Path
@@ -10,8 +10,9 @@ def main():
     p.add_argument('action',choices=['inspect','decide','review','enrich','compile','runtime','revise'])
     p.add_argument('--graph',type=Path,required=True)
     p.add_argument('--scene',type=Path)
+    p.add_argument('--osm', type=Path, help='OSM extract for adding island footprints to the scene')
     p.add_argument('--run',type=Path)
-    p.add_argument('--revision',type=Path,help='Actual externally reviewed nodes, relations and decisions')
+    p.add_argument('--revision',type=Path,help='Reviewed nodes, relations, and decisions')
     p.add_argument('--id',action='append',default=[])
     p.add_argument('--hops',type=int,default=2)
     p.add_argument('--task',default='source_faithful_simulation')
@@ -19,11 +20,23 @@ def main():
     p.add_argument('--reason');p.add_argument('--agent',default='construction_agent')
     p.add_argument('--properties',nargs='*',default=[])
     p.add_argument('--review-view',action='append',default=[],help='Explicit source/native view IDs required for complete_window_coverage')
+    p.add_argument('--walking-details',type=Path,help='JSON array of property-specific driving impacts for selected sources')
     p.add_argument('--realization',type=Path);p.add_argument('--output',type=Path)
     a=p.parse_args();data=json.loads(a.graph.read_text());nodes={n['id']:n for n in data['nodes']}
     task=a.task if a.task.startswith('task:') else 'task:'+a.task
     if a.action=='enrich':
-        data=enrich(data,json.loads(a.scene.read_text()),a.scene.resolve())
+        scene=json.loads(a.scene.read_text())
+        islands=[]
+        if a.osm:
+            from xml.etree import ElementTree
+            from shapely.geometry import box
+            from map_generation.coordinates import LocalFrame
+            from map_generation.traffic_islands import mapped_islands
+            coordinates=scene['coordinates']
+            frame=LocalFrame(coordinates['city'],coordinates['origin_city_xyz'])
+            islands=mapped_islands(ElementTree.parse(a.osm).getroot(),frame,
+                                   box(*scene['map_region_bbox_local_xy']),a.osm.resolve())
+        data=enrich(data,scene,a.scene.resolve(),osm_islands=islands)
         result={'nodes':len(data['nodes']),'edges':len(data['edges']),'source_scene':data['source_scene']}
     elif a.action=='inspect':
         ids=a.id or [n['id'] for n in data['nodes'] if n.get('realization') in ('pending','needs_review')]
@@ -34,6 +47,12 @@ def main():
     elif a.action=='decide':
         if not a.choice or not a.reason or not a.id:
             raise ValueError('Supply actual agent choice, reason and source IDs')
+        walking = json.loads(a.walking_details.read_bytes()) if a.walking_details else []
+        from map_generation.walking_impact import walking_disposition
+        for detail in walking:
+            walking_disposition(detail)
+            if detail['source_id'] not in a.id:
+                raise ValueError('Select the source that owns the assessed walking detail')
         if task not in nodes:data['nodes'].append({'id':task,'kind':'simulation_task'})
         for key in a.id:
             nodes[key]
@@ -42,6 +61,9 @@ def main():
                 'evidence_ids':[e['target'] for e in data['edges'] if e['source']==key and e['relation']=='supported_by']}
             if a.review_view:
                 decision['review_views']=a.review_view
+            selected_details = [item for item in walking if item['source_id'] == key]
+            if selected_details:
+                decision['walking_details'] = selected_details
             data['decisions'].append(decision)
             add_edge(data,task,'requires_review' if a.choice=='seek_evidence' else 'depends_on',key,
                      decision_index=len(data['decisions'])-1)
@@ -53,6 +75,8 @@ def main():
         for node in revision.get('nodes',[]):add_node(data,node)
         for edge in revision.get('edges',[]):add_edge(data,**edge)
         for decision in revision.get('decisions',[]):
+            if not isinstance(decision.get('required_properties'),list):
+                raise ValueError('Specify required_properties for graph decision '+decision['source_id'])
             data['decisions'].append(decision)
             add_edge(data,decision['task'],'depends_on',decision['source_id'],
                      decision_index=len(data['decisions'])-1)

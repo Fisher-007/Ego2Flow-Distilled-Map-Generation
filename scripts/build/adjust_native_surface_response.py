@@ -1,7 +1,4 @@
-"""Adjust selected material base colors in a new map using source-reviewed gains.
-
-Duplicate the materials and rebind their components to the adjusted copies.
-"""
+"""Adjust material base colors using gains measured from source images."""
 import argparse,json,os,shutil,subprocess,time
 from pathlib import Path
 from scripts.build.native_scene_state import component_state,static_components
@@ -93,7 +90,8 @@ def configure(source,target,conditions,output):
         total_components=len(before),changed_material_components=len(changed),unchanged_components=len(before)-len(changed),
         changed_components=changed,before_components=str(before_path),after_components=str(after_path),
         geometry_collision_visibility_unchanged=True,passed=True,
-        scope='Only explicit base-color gains on duplicated selected material identities. Source textures, UV, normals and other material output connections retained. Geometry/collision/visibility unchanged. Actual runtime appearance remains separate.'),indent=2)+'\n')
+        scope='Base-color adjustments on copies of selected materials with the original texture, UV, and normal inputs. '
+              'Check the rendered result in CARLA.'),indent=2)+'\n')
 
 def verify(installation,output):
     import unreal
@@ -127,7 +125,7 @@ def verify(installation,output):
     passed=not missing and not extra and not changed and all(x['matched']for x in materials)
     Path(output).write_text(json.dumps(dict(map=report['map'],installation=installation,total_components=len(expected),
         missing=missing,extra=extra,changed=changed,materials=materials,passed=passed,
-        scope='Fresh saved-map verification of component state and duplicated material gain/texture inputs. Does not certify rendered quality or source reflectance.'),indent=2)+'\n')
+        scope='Saved component settings, material gains, and texture inputs after reload.'),indent=2)+'\n')
     if not passed:raise RuntimeError('Saved surface-response verification failed')
 
 def main():

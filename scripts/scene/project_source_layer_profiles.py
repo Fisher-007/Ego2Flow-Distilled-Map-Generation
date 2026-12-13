@@ -27,14 +27,11 @@ def project(scene, roads, selection):
         old = np.asarray(lane['centerline'], float)
         old_s = np.r_[0., np.linalg.norm(np.diff(old[:, :2], axis=0), axis=1).cumsum()]
         grid = np.arange(0., old_s[-1], .5)
-        # Keep source knots and merge numerically coincident solve knots.
         grid = grid[np.min(abs(grid[:, None] - old_s[None, :]), axis=1) > 1e-6]
         at = np.unique(np.r_[old_s, grid])
         xyz = np.column_stack([np.interp(at, old_s, old[:, j]) for j in range(3)])
         if index and np.linalg.norm(xyz[0, :2] - arrays[-1][-1, :2]) > .002:
             raise ValueError('Selected chain has a noncoincident planar endpoint')
-        # Retain all original XY vertices, including coincident source
-        # knots, while giving one physical position one height variable.
         ids = []
         for j, point in enumerate(xyz):
             shared = (index and j == 0) or (j > 0 and at[j]-at[j-1] <= 1e-6)

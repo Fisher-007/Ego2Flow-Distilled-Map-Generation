@@ -1,4 +1,4 @@
-"""Build fusion-map roads and shared OpenDRIVE/Blender geometry, CPU only."""
+"""Build OpenDRIVE roads and shared CARLA and Blender geometry."""
 
 import argparse
 import json

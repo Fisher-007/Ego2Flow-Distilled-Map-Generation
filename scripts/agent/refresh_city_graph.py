@@ -1,4 +1,4 @@
-"""Refresh current road facts while preserving unchanged reviewed city evidence."""
+"""Update road properties in the traffic graph."""
 import argparse,json
 from collections import Counter
 from copy import deepcopy
@@ -41,7 +41,7 @@ def refresh(previous,scene,conditions):
     for observation in scene['fusion_map'].get('observed_source_interval_aliases',[]):
         key='interval_observation:'+observation['alias']
         node=dict(id=key,kind='source_interval_observation',content=observation,
-            interpretation='Preserved observation on an existing canonical physical road, not another lane.')
+            interpretation='Observation assigned to the original road.')
         existing=next((n for n in graph['nodes']if n['id']==key),None)
         if existing is None:graph['nodes'].append(node)
         else:existing.update(node)
@@ -49,7 +49,7 @@ def refresh(previous,scene,conditions):
             for index,target in enumerate(observation['canonical_path']):
                 edge=dict(source=key,relation='observed_on_source_path',target=target,
                     path_index=index,canonical_path_stations_m=observation['canonical_stations_m'],
-                    status='reviewed',scope='Stations refer to the archived complete canonical path at ownership review, not a later split lane interval.')
+                    status='reviewed',scope='Stations refer to the full path before lane subdivision.')
                 if edge not in graph['edges']:graph['edges'].append(edge)
         else:
             edge=dict(source=key,relation='observed_on_interval',target=observation['canonical'],

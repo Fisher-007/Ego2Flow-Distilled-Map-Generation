@@ -51,7 +51,7 @@ def prepare(history_path, replay_directory, output, interval=20, extra_frames=()
                   interval_frames=interval, selected_frames=selected, images=rows, sheets=sheets,
                   image_processing="Both complete images equally resized; labels outside image pixels. Original source/native paths retained.",
                   visual_review_status="not_reviewed",
-                  scope="Ordered temporal evidence including both endpoints and explicit feedback. Sampling is not exhaustive frame or pixel acceptance.")
+                  scope="Ordered review samples including both endpoints and recorded feedback.")
     (output / "index.json").write_text(json.dumps(result, indent=2) + "\n")
     return result
 

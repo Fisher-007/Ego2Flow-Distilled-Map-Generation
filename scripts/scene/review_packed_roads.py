@@ -1,4 +1,4 @@
-"""Recheck existing multi-lane output without regenerating its source geometry."""
+"""Check a compiled multilane road network."""
 import argparse,json
 from pathlib import Path
 from scripts.scene.pack_lane_groups import review_compiled

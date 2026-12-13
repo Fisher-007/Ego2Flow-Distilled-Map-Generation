@@ -5,6 +5,7 @@ from concurrent.futures import ProcessPoolExecutor
 import json
 from pathlib import Path
 from map_generation.coarse_lane_sections import prepare_group
+from map_generation.pavement_seams import coarse_cycle_pavement_profiles
 
 
 def prepare(job):
@@ -17,9 +18,21 @@ def prepare(job):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    for name in ['scene','ports','output']:p.add_argument('--'+name,type=Path,required=True)
+    for name in ['scene','output']:p.add_argument('--'+name,type=Path,required=True)
+    p.add_argument('--ports',type=Path,help='Physical junction ports used to prepare lane groups')
+    p.add_argument('--check-cycle-pavement',action='store_true',help='Read the facing edge heights on an existing fused scene')
     p.add_argument('--workers',type=int,default=1)
-    a=p.parse_args();scene=json.loads(a.scene.read_text());mapping=json.loads(a.ports.read_text())
+    a=p.parse_args()
+    if not a.check_cycle_pavement and not a.ports:
+        p.error('--ports is required to prepare lane groups')
+    scene=json.loads(a.scene.read_bytes())
+    if a.check_cycle_pavement:
+        result=coarse_cycle_pavement_profiles(scene)
+        a.output.mkdir(parents=True,exist_ok=True)
+        (a.output/'cycle_pavement.json').write_text(json.dumps(result,indent=2)+'\n')
+        print(result['checked_pairs'],'on-road cycle pairs;',len(result['pairs_with_height_changes']),'with height changes')
+        return
+    mapping=json.loads(a.ports.read_text())
     ends={};body=set()
     for group in mapping['physical_junctions']:
         body.update(group['source_lane_ids'])
@@ -47,12 +60,16 @@ def main():
             if count%100==0:print(dict(prepared=count,total=len(jobs)),flush=True)
     output=dict(scene);output['fusion_map']=dict(scene['fusion_map'])
     output['fusion_map']['lanes']=[replacements.get(l['id'],l)for l in scene['fusion_map']['lanes']]
+    bike_surfaces = coarse_cycle_pavement_profiles(output)
     summary=dict(source_groups=len(reports),prepared_groups=len(groups),prepared_lane_pieces=len(replacements),
         pending_groups=sum(not r['passed']for r in reports),
+        on_road_cycle_pairs=bike_surfaces['checked_pairs'],
+        cycle_pairs_with_height_changes=len(bike_surfaces['pairs_with_height_changes']),
         pending_reasons=dict(Counter(r['reason'].split(':')[0]for r in reports if not r['passed'])),
-        scope='Coarse boundary preparation only; actual native compilation, source continuity and physical driving follow. Pending roads remain in the source map.')
+        scope='Coarse road boundaries for native compilation and driving checks. Retain pending roads in the source map.')
     a.output.mkdir(parents=True,exist_ok=True)
-    for name,value in [('scene.json',output),('groups.json',dict(groups=groups)),('review.json',dict(summary=summary,groups=reports))]:
+    for name,value in [('scene.json',output),('groups.json',dict(groups=groups)),
+                       ('review.json',dict(summary=summary,groups=reports,cycle_pavement=bike_surfaces))]:
         (a.output/name).write_text(json.dumps(value,separators=(',',':'))+'\n')
     print(summary,flush=True)
 

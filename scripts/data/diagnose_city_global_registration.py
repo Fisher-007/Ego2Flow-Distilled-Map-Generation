@@ -122,7 +122,8 @@ def main():
                 groups=list(groups.values()),exact_referenced_join_evidence=frame_join_evidence,fixed_group_logs=[groups[k]for k in sorted(fixed)],
                 optimizer=dict(success=bool(fit.success),message=fit.message,nfev=fit.nfev,cost=fit.cost),
                 conditions=str(a.conditions),source_diagnostic=str(a.diagnostic),applied=False,
-                scope='Unapplied joint source-frame diagnosis. Alternate whole lanes are held out for checking. Physical identity, epoch ownership and retained interfaces remain Agent decisions; exact source geometry and corresponding camera/object frames must use the same eventual accepted rigid transform.')
+                scope='Candidate transform evaluated on held-out lanes. Confirm source identity, dates, and interfaces '
+                      'before applying the same transform to roads, cameras, and actors.')
     a.output.parent.mkdir(parents=True,exist_ok=True);a.output.write_text(json.dumps(report,indent=2)+'\n')
     print(json.dumps(dict(optimizer=report['optimizer'],groups=report['groups'],fixed=report['fixed_group_logs'],
                          proposed_logs=len(registrations),pairs=[{k:v for k,v in x.items()if k!='source_lane_pairs'}for x in reviews]),indent=2))

@@ -1,10 +1,4 @@
-"""Import FBX meshes and OpenDRIVE into a dedicated CARLA map package.
-
-Set CARLA_ROOT, UE4_ROOT, and MAP_CPUSET, or use their command-line options.
-Multiple FBX inputs retain separate meshes and exported transforms. Re-running
-replaces the generated MAP<map-name> package.
-"""
-
+"""Import FBX meshes and OpenDRIVE into a dedicated CARLA map package."""
 import argparse
 import importlib.util
 import json
@@ -57,8 +51,6 @@ def main():
     if any(path.is_relative_to(package_dir) for path in [*fbx, xodr, output]):
         parser.error("Inputs and output must be outside the generated package that will be replaced")
 
-    # Use CARLA's import defaults, including separate static meshes and collision
-    # settings. A single map ImportGroup can contain files from different dirs.
     spec = importlib.util.spec_from_file_location("carla_map_import", helper)
     upstream = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(upstream)
@@ -83,8 +75,6 @@ def main():
     groups["ImportGroups"][0]["FileNames"] = [str(path) for path in fbx]
     settings.write_text(json.dumps(groups, indent=2)+"\n")
 
-    # CARLA's SavePackage skips existing maps without failing the commandlet.
-    # The MAP<map-name> convention scopes replacement to this generated map.
     recovery=None
     if args.resume_after_import:
         recovery=json.loads(args.resume_after_import.read_text())
@@ -119,8 +109,6 @@ def main():
         plan=args.replacement_plan.expanduser().resolve()
         replacement=json.loads(plan.read_text())
         omitted={'map_assets_building_'+re.sub(r'[^A-Za-z0-9_]','_',row['id']) for row in replacement['buildings']}
-        # This override belongs only to the initial import. Before any ordinary
-        # editor/runtime load, persist zero resolution on the unused fields.
         defer='-ini:Engine:[/Script/Engine.RendererSettings]:r.GenerateMeshDistanceFields=False'
         commands['import'].append(defer)
         script=output/'distance_fields_ue.py'
@@ -186,7 +174,7 @@ def main():
               "open_surface_report": str(surface_report),
               "semantic_report": str(semantic_report),
               "assets": [str(path.relative_to(package_dir)) for path in assets],
-              "scope": "Editor import and map assembly; runtime loading and driving are separate checks."}
+              "scope": "Editor import and assembly. Test loading and driving in CARLA."}
     (output/"map_build.json").write_text(json.dumps(report, indent=2)+"\n")
     print(json.dumps(report, indent=2))
 

@@ -64,7 +64,6 @@ def main():
                             if len(path)>=2:paths.append(path)
                             continue
                         following=[n for n in lane['successors']if n in possible]
-                        # Collapse unbranched paths while retaining intermediate turn and exit ports.
                         internal=[n for n in lane['successors']if str(n)in maps[short_log]]
                         if len(following)==1 and internal==following:
                             target=maps[short_log][str(following[0])]
@@ -88,7 +87,8 @@ def main():
                             owner_predecessors=long['predecessors'],owner_successors=long['successors'],
                             rationale='Same directed boundary corridor, matching whole endpoints, and an observed unbranched ordered source path; full known long-lane geometry can represent alternate segmentation without dropping physical road extent.'))
     report=dict(proposals=rows,applied=False,maximum_difference_m=a.maximum_difference,maximum_height_difference_m=a.maximum_height_difference,
-                scope='Agent review required. Does not collapse branches, change measured boundary coordinates or accept partial paths that fail to cover both whole-lane endpoints.')
+                scope='Candidate paths cover both lane endpoints and preserve branch structure and observed boundaries. '
+                      'Review before merging.')
     a.output.parent.mkdir(parents=True,exist_ok=True);a.output.write_text(json.dumps(report,indent=2)+'\n')
     print(json.dumps(report,indent=2))
 

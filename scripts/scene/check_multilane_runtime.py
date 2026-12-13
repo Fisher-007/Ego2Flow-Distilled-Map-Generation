@@ -40,11 +40,16 @@ def drive(world,case,output,seconds=70,native=None,planner=None,signal_manifest=
             explicit_plan_context='Closest XY segment of the supplied native plan; geometric route context, not a live lane-type or legality query.')
         result['planned_lane_types']=sorted({str(w.lane_type)for w,_ in plan})
         spawn=start.transform;spawn.location.z+=.5
-        vehicle=world.spawn_actor(bp.find(case.get('vehicle_blueprint','vehicle.tesla.model3')),spawn);actors.append(vehicle)
+        blueprint=bp.find(case.get('vehicle_blueprint','vehicle.tesla.model3'))
+        vehicle=world.spawn_actor(blueprint,spawn);actors.append(vehicle)
         box=vehicle.bounding_box
-        result['vehicle_geometry']=dict(blueprint=vehicle.type_id,
+        base_type=blueprint.get_attribute('base_type').as_str().lower() if blueprint.has_attribute('base_type') else None
+        result['vehicle_geometry']=dict(blueprint=vehicle.type_id,base_type=base_type,
             bounding_box_center_m=[box.location.x,box.location.y,box.location.z],
             bounding_box_extent_m=[box.extent.x,box.extent.y,box.extent.z])
+        source_class=case.get('source_vehicle_class')
+        if source_class in ('bus','bicycle'):
+            result['source_vehicle_class_matches']=source_class==base_type
         gnss_queue=None;gnss_frame=None
         if case.get('gnss_frame'):
             from map_generation.native_gnss import NativeGnssFrame
@@ -79,7 +84,6 @@ def drive(world,case,output,seconds=70,native=None,planner=None,signal_manifest=
         if 'max_steering' in case:control_options['max_steering']=case['max_steering']
         agent=BasicAgent(vehicle,target_speed=case.get('speed_kmh',15),map_inst=native,grp_inst=planner,opt_dict=control_options)
         result['controller_options']=control_options
-        # Extend terminal control waypoints along the exit while retaining the original goal.
         control_plan=list(plan)
         if case.get('directed_station_conditions'):
             from map_generation.directed_route import coalesce_directed_indices
@@ -136,7 +140,7 @@ def drive(world,case,output,seconds=70,native=None,planner=None,signal_manifest=
                     sample=synchronous_rgb(gnss_queue,frame)
                     row['gnss']=gnss_frame.convert(sample.latitude,sample.longitude,sample.altitude)
                     loc=sample.transform.location
-                    row['gnss_capture_reference']=dict(frame=sample.frame,timestamp=sample.timestamp,position_carla_m=[loc.x,loc.y,loc.z],scope='Validation truth only; not passed to GNSS conversion.')
+                    row['gnss_capture_reference']=dict(frame=sample.frame,timestamp=sample.timestamp,position_carla_m=[loc.x,loc.y,loc.z],scope='Reference positions for validating GNSS conversion.')
                 if 'native_plan' in case:
                     point=Point(pos.x,-pos.y)
                     row.update(route_s_m=source_line.project(point),route_offset_m=source_line.distance(point))
@@ -157,13 +161,16 @@ def drive(world,case,output,seconds=70,native=None,planner=None,signal_manifest=
                 if reached or collisions:break
             if image is not None:image.save_to_disk(str(output/'rgb'/'last.png'))
         result.update(reached_goal=reached,ticks=len(rows),elapsed_s=len(rows)*.05,lane_transitions=changed,
-            passed=reached and not collisions,final_goal_distance_m=rows[-1]['goal_distance_m'],
+            passed=reached and not collisions and result.get('source_vehicle_class_matches',True),
+            final_goal_distance_m=rows[-1]['goal_distance_m'],
             red_wait_s=.05*sum(r['detected_red_light_id'] is not None and r['speed_mps']<.1 for r in rows),
             max_abs_vertical_velocity_mps=max(abs(r['vertical_velocity_mps']) for r in rows),
-            scope='Official GlobalRoutePlanner and BasicAgent with unchanged source-backed markings. Lane histories and collision events recorded; no background traffic.')
+            scope='Single-vehicle lane changes with GlobalRoutePlanner, BasicAgent, and source markings. Includes lane '
+                  'history and collisions.')
         if 'native_plan' in case:
             result.update(max_route_offset_m=max(r['route_offset_m'] for r in rows),
-                scope='Source-selected Area route on complete physical map, adapted CARLA native-identity planner and official BasicAgent. Exit position, heading, continuous route offset and collisions checked. No background traffic or AV2 replay.')
+                scope='BasicAgent on a source route with native lane references. Measures exit position, heading, route '
+                      'offset, and collisions in single-vehicle driving.')
             result['passed'] &= result['max_route_offset_m']<2.
     except Exception as error:
         result.update(error_type=type(error).__name__,error=str(error))
@@ -179,7 +186,7 @@ def drive(world,case,output,seconds=70,native=None,planner=None,signal_manifest=
             except BrokenPipeError:pass
             result['video']=dict(path=str(output/'front.mp4'),frames=video_frames,fps=10,
                 width=width,height=height,first_sample_s=.05,sample_interval_s=.1,encoder_exit=encoder.wait(),
-                scope='Actual synchronous driving frames, every second 20 Hz tick; source data are not replayed.')
+                scope='Synchronous driving video sampled every other tick at a simulation rate of 20 Hz.')
         (output/'result.json').write_text(json.dumps(result,indent=2)+'\n')
     return result
 

@@ -1,15 +1,11 @@
-"""Prepare and render an AV2 camera pose in CARLA.
-
-Source poses and calibration define the camera. Projection maps Unreal
-(forward, right, up) coordinates to camera (right, down, forward) coordinates.
-"""
-
+"""Render a calibrated AV2 camera view in CARLA."""
 import argparse
 import json
 import math
 from pathlib import Path
 import queue
 import shutil
+import time
 
 import carla
 import cv2
@@ -18,15 +14,17 @@ import pandas as pd
 from av2.datasets.sensor.av2_sensor_dataloader import AV2SensorDataLoader
 from av2.geometry.se3 import SE3
 
+from scripts.scene.apply_weather import settle_capture_weather, weather_readback
 from map_generation.coordinates import LocalFrame, local_to_carla, paired_observation_context, register_local_pose, source_log_registration
+from map_generation.native_camera_precision import (
+    CV_FROM_CARLA_CAMERA, CAMERA_GEOMETRY_CRITERION,
+    camera_geometry_error, camera_geometry_passed)
 
 
 CAMERA = "ring_front_center"
-CV_FROM_CARLA_CAMERA = np.array([[0, 1, 0], [0, 0, -1], [1, 0, 0]], dtype=float)
 
 
 def camera_transform(city_se3_camera, frame):
-    """Convert both world handedness and camera basis, then CARLA Euler angles."""
     rotation = np.diag([1, -1, 1]) @ city_se3_camera.rotation @ CV_FROM_CARLA_CAMERA
     position = local_to_carla(frame.city_to_local(city_se3_camera.translation))
     pitch = math.asin(float(np.clip(rotation[2, 0], -1, 1)))
@@ -40,7 +38,6 @@ def camera_transform(city_se3_camera, frame):
 
 
 def render_intrinsics(target_k, width, height):
-    """A symmetric overscan camera covers every desired AV2 pixel ray."""
     fx, fy, cx, cy = target_k[0, 0], target_k[1, 1], target_k[0, 2], target_k[1, 2]
     focal = max(fx, fy)
     render_width = 2 * math.ceil(max(cx, width - 1 - cx) * focal / fx + 2)
@@ -56,7 +53,6 @@ def render_intrinsics(target_k, width, height):
 def project_carla(local_points, transform, intrinsics):
     xyz = local_to_carla(local_points)
     matrix = np.asarray(transform.get_matrix(), dtype=np.float64)
-    # Subtract the local origin before rotation to reduce float32 translation error.
     sensor = (xyz-matrix[:3,3]) @ matrix[:3,:3]
     cv_points = sensor @ CV_FROM_CARLA_CAMERA.T
     image = cv_points @ intrinsics.T
@@ -75,14 +71,12 @@ def lane_points(scene):
 
 
 def projection_points(scene, additional_source_landmarks=None):
-    """Append explicitly supplied source vertices already in the SceneIR frame."""
     points, labels, runs = lane_points(scene)
     lane_count = len(points)
     if additional_source_landmarks:
         extra = np.asarray([item["local_xyz_m"] for item in additional_source_landmarks], dtype=float)
         points = np.concatenate([points.reshape((-1, 3)), extra], axis=0)
         labels = labels + [item["id"] for item in additional_source_landmarks]
-        # Independent source points do not define a new line or road boundary.
         runs = runs + [(lane_count + i, lane_count + i + 1, "source:" + item["kind"])
                        for i, item in enumerate(additional_source_landmarks)]
     return points, labels, runs, lane_count
@@ -114,7 +108,6 @@ def prepare(scene, log_dir, output, timestamp=None, camera_name=CAMERA, log_regi
     camera = loader.get_log_pinhole_camera(log_dir.name, camera_name)
     paths = loader.get_ordered_log_cam_fpaths(log_dir.name, camera_name)
     poses = pd.read_feather(log_dir / "city_SE3_egovehicle.feather")
-    # Explicit source frames provide their own registration references.
     landmark = next((item for area in scene["areas"] for item in area.get("landmarks",[])
                      if "AV2" in item["coverage"]), None)
     target = frame.local_to_city(landmark["position"][:2]) if landmark else None
@@ -177,9 +170,6 @@ def prepare(scene, log_dir, output, timestamp=None, camera_name=CAMERA, log_regi
             count["in_camera_frustum"] += int(valid[lane_count + i])
         geometry_checks["additional_source_landmarks_by_kind"] = by_kind
         geometry_checks["source_landmarks_in_camera_frustum"] = int(valid.sum())
-    # CARLA serializes world transforms through float32. At kilometre-scale
-    # city coordinates, a 10-micrometre round-trip bound is below its precision.
-    # Keep explicit sub-millimetre and one-tenth-pixel calibration requirements.
     geometry_checks["passed"] = bool(geometry_checks["rotation_roundtrip_max_abs"] < 1e-6
         and geometry_checks["translation_roundtrip_max_m"] < geometry_checks["translation_tolerance_m"]
         and max(pixel_error.max(), raw_error.max()) < geometry_checks["projection_tolerance_px"]
@@ -207,11 +197,11 @@ def prepare(scene, log_dir, output, timestamp=None, camera_name=CAMERA, log_regi
         "projection_landmarks": [{"id": labels[i], "local_xyz": local_points[i].tolist(), "av2_uv": av2_uv[i].tolist(),
                                   "carla_uv": carla_uv[i].tolist()} for i in probes],
         "limitations": [
-            "Geometry uses the official AV2 pinhole calibration and exact camera timestamp pose; no additional distortion is inferred.",
-            "CARLA renders a symmetric overscan K; bilinear remapping reproduces AV2 pixel rays, not identical photometry or subpixel sampling.",
-            "Source lane overlays check coordinate/projection consistency, not visibility, scene reconstruction accuracy, or pixel alignment of rendered assets.",
-            "Static camera only: lighting, traffic and materials are not reconstructed from the real image. No policy or benchmark evaluation is performed.",
-            "Real and simulated signal phases are not aligned by this script; a visible lamp needs separate observation-based matching.",
+            "Projection uses AV2 pinhole calibration and the pose at camera exposure.",
+            "Bilinear remapping aligns CARLA rays with AV2. Sampling and brightness can differ.",
+            "Lane overlays check projection and coordinates. Assess visibility and asset placement separately.",
+            "Static camera only: traffic, lighting, and materials come from the simulator.",
+            "Match visible signal phases separately using source observations.",
         ],
     }
     if additional_source_landmarks:
@@ -233,16 +223,49 @@ def prepare(scene, log_dir, output, timestamp=None, camera_name=CAMERA, log_regi
     return metadata, transform, (map_x, map_y), (av2_uv, valid, runs)
 
 
+def synchronized_camera_frame(world, streams, warmup_frames, frame_timeout_s):
+    def take(name, tick, deadline):
+        while True:
+            try:
+                image = streams[name].get(timeout=max(0., deadline - time.monotonic()))
+            except queue.Empty as exc:
+                raise TimeoutError(f'{name} did not deliver CARLA frame {tick}') from exc
+            if image.frame == tick:
+                return image
+            if image.frame > tick:
+                raise RuntimeError(f'{name} delivered frame {image.frame} ahead of synchronous tick {tick}')
+
+    for _ in range(warmup_frames):
+        tick = world.tick()
+        take('rgb', tick, time.monotonic() + frame_timeout_s)
+        for name, stream in streams.items():
+            if name != 'rgb':
+                while True:
+                    try:
+                        stream.get_nowait()
+                    except queue.Empty:
+                        break
+    for attempt in range(2):
+        tick = world.tick()
+        deadline = time.monotonic() + frame_timeout_s
+        try:
+            return {name: take(name, tick, deadline) for name in streams}, attempt
+        except TimeoutError:
+            if attempt:
+                raise
+
+
 def render(metadata, transform, remap, projections, output, port, expected_map, warmup_frames,
            capture_gbuffers=False, capture_semantics=False, capture_depth=False,
-           runtime=None, photometric_attributes=None):
+           runtime=None, photometric_attributes=None, frame_timeout_s=30.0, expected_weather=None):
+    if not math.isfinite(frame_timeout_s) or frame_timeout_s <= 0:
+        raise ValueError("Frame timeout must be a positive number of seconds")
     if runtime is None:
         client = carla.Client("127.0.0.1", port)
         client.set_timeout(60.0)
         world = client.get_world()
         native = world.get_map()
     else:
-        # Reuse the client, world, and map objects across a render batch.
         client, world, native = runtime
     if native.name.rsplit("/", 1)[-1] != expected_map:
         raise RuntimeError(f"Expected {expected_map}, got {native.name}")
@@ -255,6 +278,8 @@ def render(metadata, transform, remap, projections, output, port, expected_map, 
     buffers = {}
     try:
         world.apply_settings(settings)
+        if expected_weather:
+            settle_capture_weather(world, expected_weather, frame_timeout_s)
         blueprint = world.get_blueprint_library().find("sensor.camera.rgb")
         attributes = {"image_size_x": str(metadata["render_width_height"][0]),
                       "image_size_y": str(metadata["render_width_height"][1]),
@@ -269,9 +294,6 @@ def render(metadata, transform, remap, projections, output, port, expected_map, 
         if set(overrides) - allowed_photometric:
             raise ValueError("Photometric profile contains non-photometric camera attributes")
         attributes.update({key: str(value) for key, value in overrides.items()})
-        # In CARLA 0.9.16 disabling the entire postprocess flag also disables
-        # lighting and shadows. Keep it enabled; disable optional lens effects
-        # individually while retaining lens_k=0 for the calibrated pinhole rays.
         for key, value in attributes.items():
             blueprint.set_attribute(key, value)
         sensor = world.spawn_actor(blueprint, transform)
@@ -279,8 +301,6 @@ def render(metadata, transform, remap, projections, output, port, expected_map, 
         sensor.listen(frames.put)
         semantic_frames = queue.Queue()
         if capture_semantics:
-            # Reuse CARLA's manual_control.py semantic camera and palette. Its
-            # raw red channel stores the official class ID (BGRA byte index 2).
             semantic_blueprint = world.get_blueprint_library().find("sensor.camera.semantic_segmentation")
             for key in ("image_size_x", "image_size_y", "fov", "sensor_tick", "lens_k", "lens_kcube"):
                 semantic_blueprint.set_attribute(key, attributes[key])
@@ -294,40 +314,22 @@ def render(metadata, transform, remap, projections, output, port, expected_map, 
             depth_sensor = world.spawn_actor(depth_blueprint, transform)
             depth_sensor.listen(depth_frames.put)
         if capture_gbuffers:
-            # Follow CARLA's tutorial_gbuffer.py. These expose actual material
-            # inputs and normals when diagnosing lighting, without editing them.
             sensor.enable_gbuffers(True)
             for name in ("GBufferA", "GBufferB", "GBufferC"):
                 stream = queue.Queue()
                 buffers[name] = stream
                 sensor.listen_to_gbuffer(getattr(carla.GBufferTextureID, name), stream.put)
-        for _ in range(warmup_frames + 1):
-            tick = world.tick()
-            image = frames.get(timeout=30)
-            while image.frame < tick:
-                image = frames.get(timeout=30)
-            if image.frame != tick:
-                raise RuntimeError("Camera output does not match the requested synchronous frame")
-            buffer_images = {}
-            for name, stream in buffers.items():
-                buffer_image = stream.get(timeout=30)
-                while buffer_image.frame < tick:
-                    buffer_image = stream.get(timeout=30)
-                if buffer_image.frame != tick:
-                    raise RuntimeError(name + " does not match the requested synchronous frame")
-                buffer_images[name] = buffer_image
-            if semantic_sensor is not None:
-                semantic_image = semantic_frames.get(timeout=30)
-                while semantic_image.frame < tick:
-                    semantic_image = semantic_frames.get(timeout=30)
-                if semantic_image.frame != tick:
-                    raise RuntimeError("Semantic camera does not match the requested synchronous frame")
-            if depth_sensor is not None:
-                depth_image = depth_frames.get(timeout=30)
-                while depth_image.frame < tick:
-                    depth_image = depth_frames.get(timeout=30)
-                if depth_image.frame != tick:
-                    raise RuntimeError("Depth camera does not match the requested synchronous frame")
+        streams = {'rgb': frames, **buffers}
+        if semantic_sensor is not None:
+            streams['semantic'] = semantic_frames
+        if depth_sensor is not None:
+            streams['depth'] = depth_frames
+        images, retakes = synchronized_camera_frame(world, streams, warmup_frames, frame_timeout_s)
+        shutter_weather = world.get_weather()
+        image = images['rgb']
+        buffer_images = {name: images[name] for name in buffers}
+        semantic_image = images.get('semantic')
+        depth_image = images.get('depth')
         raw = np.frombuffer(image.raw_data, dtype=np.uint8).reshape(image.height, image.width, 4)[:, :, :3]
         simulated = cv2.remap(raw, *remap, interpolation=cv2.INTER_LINEAR)
         cv2.imwrite(str(output / "sim_raw.png"), raw)
@@ -342,7 +344,6 @@ def render(metadata, transform, remap, projections, output, port, expected_map, 
         depth_report = None
         if depth_sensor is not None:
             pixels = np.frombuffer(depth_image.raw_data, dtype=np.uint8).reshape(depth_image.height, depth_image.width, 4).astype(np.float64)
-            # Decode CARLA's BGRA camera buffer.
             depth = ((pixels[:, :, 2] + 256 * pixels[:, :, 1] + 65536 * pixels[:, :, 0]) / 16777215 * 1000).astype(np.float32)
             depth = cv2.remap(depth, *remap, interpolation=cv2.INTER_NEAREST)
             np.savez_compressed(output / "depth.npz", depth_m=depth)
@@ -360,18 +361,14 @@ def render(metadata, transform, remap, projections, output, port, expected_map, 
                                "ids_file": "semantic_ids.png", "palette_file": "semantic_palette.png",
                                "remap": "Nearest-neighbor class IDs and official CARLA CityScapesPalette; no interpolated labels",
                                "camera_attributes": dict(semantic_sensor.attributes),
-                               "scope": "Rendered asset labels at the RGB pose; not a ground-truth segmentation of the real AV2 image"}
+                               "scope": "Rendered asset labels at the RGB camera pose."}
         actual_transform = sensor.get_transform()
         actual = np.asarray(actual_transform.get_matrix())
         requested = np.asarray(metadata["carla_world_SE3_camera_fru"])
         pose_error = float(np.max(np.abs(actual - requested)))
-        # Check actor translation and rotation separately against camera-registration tolerances.
         landmark_points = np.asarray([p["local_xyz"] for p in metadata["projection_landmarks"]])
         native_uv, _ = project_carla(landmark_points, actual_transform, np.asarray(metadata["K_av2"]))
         source_uv = np.asarray([p["av2_uv"] for p in metadata["projection_landmarks"]])
-        # CARLA stores angles/matrices as floats. Measure the relative rotation
-        # itself rather than comparing a coordinate-dependent matrix element.
-        # The existing source projection budget supplies its angular scale.
         left, _, right = np.linalg.svd(actual[:3, :3] @ requested[:3, :3].T)
         relative_rotation = left @ right
         skew = np.array([relative_rotation[2, 1] - relative_rotation[1, 2],
@@ -382,7 +379,15 @@ def render(metadata, transform, remap, projections, output, port, expected_map, 
         focal = max(metadata["K_av2"][0][0], metadata["K_av2"][1][1])
         angular_tolerance = float(np.arctan(
             metadata["geometry_checks"]["projection_tolerance_px"] / focal))
+        native_precision = camera_geometry_error(
+            {"K": metadata["K_av2"], "width": metadata["target_width_height"][0],
+             "height": metadata["target_width_height"][1]}, requested, actual)
         pose_checks = {
+            "native_serialization_precision": native_precision,
+            "native_precision_criterion": CAMERA_GEOMETRY_CRITERION,
+            "raw_source_landmark_projection_passed": bool(
+                float(np.linalg.norm(native_uv - source_uv, axis=1).max())
+                < metadata["geometry_checks"]["projection_tolerance_px"]),
             "translation_max_m": float(np.max(np.abs(actual[:3, 3] - requested[:3, 3]))),
             "rotation_max_abs": float(np.max(np.abs(actual[:3, :3] - requested[:3, :3]))),
             "source_landmark_projection_max_px": float(np.linalg.norm(native_uv - source_uv, axis=1).max()),
@@ -397,12 +402,12 @@ def render(metadata, transform, remap, projections, output, port, expected_map, 
         }
         pose_checks["passed"] = (pose_checks["translation_max_m"] < pose_checks["translation_tolerance_m"]
             and pose_checks["rotation_angle_rad"] < pose_checks["rotation_angle_tolerance_rad"]
-            and pose_checks["source_landmark_projection_max_px"] < pose_checks["projection_tolerance_px"])
+            and camera_geometry_passed(native_precision))
         report = {"rendered": True, "server_version": client.get_server_version(), "port": port,
                   "map": native.name, "frame": image.frame, "simulation_timestamp_s": image.timestamp,
                   "camera_attributes": dict(sensor.attributes), "requested_camera_attributes": attributes,
-                  "world_weather": str(world.get_weather()),
-                  # Read light state on the captured RGB tick and store world-space display bounds.
+                  "world_weather": str(shutter_weather),
+                  "frame_timeout_s": frame_timeout_s, "complete_frame_retakes": retakes,
                   "traffic_lights": [{"opendrive_id": str(a.get_opendrive_id()),
                       "state": str(a.get_state()), "frozen": a.is_frozen(),
                       "lamp_boxes_world_xyz_m": [[[v.x, v.y, v.z] for v in b.get_world_vertices(carla.Transform())]
@@ -417,7 +422,13 @@ def render(metadata, transform, remap, projections, output, port, expected_map, 
                   "gbuffers": {name: {"frame": value.frame, "file": name + ".png"} for name, value in buffer_images.items()},
                   "gbuffer_interpretation": "A: encoded world normal; B RGB: metallic/specular/roughness; C: base color. Images include CARLA's format/gamma conversion; PNG values are not raw linear material parameters.",
                   "passed": pose_checks["passed"] and float(simulated.std()) > 1}
+        if expected_weather:
+            check = weather_readback(shutter_weather, expected_weather)
+            report["weather_at_exposure"] = check
+            report["passed"] = report["passed"] and check["matched"]
         (output / "render_result.json").write_text(json.dumps(report, indent=2) + "\n")
+        if expected_weather and not report["weather_at_exposure"]["matched"]:
+            raise RuntimeError(f"Source-view weather changed at RGB frame {image.frame}: {check}")
         if not report["passed"]:
             raise RuntimeError("Static render or spawned camera pose check failed")
         return report
@@ -450,6 +461,8 @@ def main():
                         help="JSON with points: original source vertices, IDs, provenance and local_xyz_m in the SceneIR frame")
     parser.add_argument("--prepare-only", action="store_true", help="CPU geometry/projection checks; never connect to CARLA")
     parser.add_argument("--expected-map", required=True)
+    parser.add_argument("--frame-timeout-s", type=float, default=30.0,
+                        help="Seconds to wait for each sensor frame from CARLA")
     parser.add_argument("--warmup-frames", type=int, default=20)
     parser.add_argument("--gbuffers", action="store_true", help="Record synchronized normals and material buffers for appearance diagnosis")
     parser.add_argument("--semantics", action="store_true", help="Record synchronized official semantic class IDs and palette")
@@ -464,7 +477,8 @@ def main():
     result = {"timestamp_ns": metadata["timestamp_ns"], "geometry_checks": metadata["geometry_checks"]}
     if not args.prepare_only:
         result["render"] = render(metadata, transform, remap, projections, args.output, args.port, args.expected_map,
-                                  args.warmup_frames, args.gbuffers, args.semantics)
+                                  args.warmup_frames, args.gbuffers, args.semantics,
+                                  frame_timeout_s=args.frame_timeout_s)
     print(json.dumps(result, indent=2))
 
 

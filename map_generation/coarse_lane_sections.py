@@ -8,7 +8,6 @@ from .lane_sections import reference_station,normal_at,intersect_boundary
 
 
 def shared_permissions(lanes):
-    """Read this edge direction's OSM change tags in left-to-right order."""
     tags=lanes[0].get('source_tags',{})
     direction='backward' if lanes[0]['edge_id'].startswith('-') else 'forward'
     key=next((k for k in ['change:lanes:'+direction,'change:'+direction,'change:lanes','change']if k in tags),None)
@@ -26,7 +25,6 @@ def shared_permissions(lanes):
 
 
 def prepare_group(lanes):
-    """Accept consecutive retained lanes ordered left to right on one SUMO edge."""
     edge=lanes[0]['edge_id']
     if any(l['source']!='osm_sumo' or l['edge_id']!=edge or l.get('internal') for l in lanes):
         raise ValueError('Coarse section must belong to one external SUMO edge')

@@ -1,1 +1,1 @@
-"""Configurable map tests; model implementations are supplied by the user."""
+"""Run driving policies and evaluate paired planning predictions."""

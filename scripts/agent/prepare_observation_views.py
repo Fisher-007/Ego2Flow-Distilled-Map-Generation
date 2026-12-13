@@ -1,5 +1,4 @@
-"""Select calibrated AV2 views for spatial and temporal source coverage.
-"""
+"""Select calibrated AV2 views for spatial and temporal source coverage."""
 import argparse
 import bisect
 import json
@@ -59,7 +58,7 @@ def main():
                             'reference_images_available': len(times),
                             'distance_m': a.distance_m, 'heading_deg': a.heading_deg, 'max_gap_s': a.max_gap_s,
                             'anchors': [rows[i] for i in chosen],
-                            'scope': 'Available local source images only. Inspect temporal gaps and retrieve missing evidence before claiming complete source coverage.'},
+                            'scope': 'Local source images. Retrieve missing frames to complete coverage.'},
               'review_status': 'source evidence prepared; native appearance not reviewed'}
     a.output.parent.mkdir(parents=True, exist_ok=True)
     a.output.write_text(json.dumps(report, indent=2)+'\n')

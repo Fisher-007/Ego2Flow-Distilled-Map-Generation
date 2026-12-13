@@ -1,9 +1,4 @@
-"""Restore physical surfaces from AV2 lane boundaries.
-
-Transverse heights are represented in the mesh while OpenDRIVE retains its
-centerline, topology, and lane identities.
-"""
-
+"""Restore physical surfaces from AV2 lane boundaries."""
 import numpy as np
 import shapely
 from shapely.geometry import LineString, Point, Polygon
@@ -18,11 +13,23 @@ def plane_z(triangles, xy):
 
 
 def mesh_triangles(mesh):
-    return np.asarray(mesh["vertices"], dtype=float)[np.asarray(mesh["faces"],dtype=int).reshape(-1,3)]
+    faces = np.asarray(mesh["faces"], dtype=int).reshape(-1, 3)
+    if not len(faces):
+        return np.empty((0, 3, 3), dtype=float)
+    return np.asarray(mesh["vertices"], dtype=float)[faces]
+
+
+def surveyed_boundary_mesh(area):
+    boundary = np.asarray(area['boundary'], dtype=float)
+    polygon = shapely.make_valid(shapely.Polygon(boundary))
+    parts = shapely.get_parts(shapely.constrained_delaunay_triangles(polygon))
+    vertices = shapely.get_coordinates(shapely.orient_polygons(parts), include_z=True)
+    triangles = vertices.reshape(-1, 4, 3)[:, :3]
+    points = triangles[np.isfinite(triangles).all(axis=(1, 2))].reshape(-1, 3)
+    return dict(vertices=points, faces=np.arange(len(points)).reshape(-1, 3))
 
 
 def remove_zero_area_faces(roads):
-    """Remove exactly degenerate stored faces; retain all positive-area geometry."""
     removed = []
     for mesh in roads['meshes']:
         triangles = mesh_triangles(mesh)
@@ -37,7 +44,6 @@ def remove_zero_area_faces(roads):
 
 
 def native_mesh(lane, old_meshes):
-    """GEOS triangulates the original polygon; its original XYZ knots are kept."""
     vertices = np.concatenate((lane["left_boundary"], lane["right_boundary"][::-1]))
     polygon = Polygon(vertices[:, :2])
     if not polygon.is_valid:
@@ -99,7 +105,6 @@ def center_residuals(native, polygons, original, physical_meshes=None):
         surfaces = {key: mesh_triangles(mesh) for key, mesh in native.items()}
         trees = {key: shapely.STRtree(shapely.polygons(tri[:, :, :2])) for key, tri in surfaces.items()}
     else:
-        # Query every ground component belonging to the source lane.
         triangles = np.concatenate([mesh_triangles(m) for m in physical_meshes])
         tree = shapely.STRtree(shapely.polygons(triangles[:, :, :2]))
         surfaces = {key: triangles for key in native}
@@ -122,8 +127,6 @@ def center_residuals(native, polygons, original, physical_meshes=None):
         points = shapely.points(centers[:, :2])
         gaps = shapely.distance(polygons[key], points)
         xy = centers[:, :2].copy()
-        # Preserve the same source-polygon projection used by the scalar
-        # measurement, then query all points on this piece in one tree call.
         for index in np.flatnonzero(gaps):
             xy[index] = np.asarray(nearest_points(polygons[key], points[index])[0].coords)[0]
         pairs = trees[key].query(shapely.points(xy), predicate="dwithin", distance=1e-7)
@@ -151,7 +154,6 @@ def center_residuals(native, polygons, original, physical_meshes=None):
 
 
 def overlap_report(native, other=None):
-    """Measure height differences at vertices of positive-area triangle intersections."""
     first = list(native.values())
     second = first if other is None else other
     triangles = np.concatenate([mesh_triangles(m) for m in second]) if second else np.empty((0,3,3))
@@ -218,7 +220,7 @@ def seam_report(scene, lanes):
                          "cap_edge_z_minus_flat_seam_center_m": (cap[:, 2] - fine_end[2]).tolist(),
                          "coarse_endpoint_xyz_m": seam["centerline"][0 if entry else -1],
                          "existing_connector_length_xy_m": LineString(seam["centerline"]).length})
-    return {"scope": "Existing coarse and generated connector meshes are unchanged; their flat fine-end caps can disagree with restored transverse heights.",
+    return {"scope": "Coarse and generated connector caps retain their flat profile. Check their fit against restored cross slopes.",
             "historical_matches_without_current_direct_lane": historical,
             "interfaces": len(rows), "connectors": len(scene["fusion_map"]["boundary_matches"]),
             "max_abs_cap_edge_height_difference_m": max((abs(z) for r in rows for z in r["cap_edge_z_minus_flat_seam_center_m"]),default=0.),
@@ -228,13 +230,13 @@ def seam_report(scene, lanes):
 def restore_surfaces(scene, roads, lane_types=("VEHICLE", "BUS"), source_scope="observed"):
     from map_generation.road_builder import close_surface_connections
 
-    # Group compiler pieces by source lane before restoring its physical boundary.
     sources={lane['id']:lane for lane in scene['lanes']+scene.get('av2_context',[])}
     aliases={lane['id']:lane.get('source_parent_lane_id',lane['id'])
              for lane in scene['fusion_map']['lanes'] if lane['source']=='av2'}
     aliases={key:value for key,value in aliases.items() if value in sources}
     if source_scope == "current_intervals":
-        # Restore each retained source interval once.
+        from .access_fusion import restore_partition_boundaries
+        scene = restore_partition_boundaries(scene)
         sources={lane["id"]:lane for lane in scene["fusion_map"]["lanes"] if lane["source"]=="av2"}
         aliases={key:key for key in sources}
     original=[dict(mesh,source_lane_id=aliases[mesh['source_lane_id']],compiler_source_lane_id=mesh['source_lane_id'])
@@ -273,7 +275,6 @@ def restore_surfaces(scene, roads, lane_types=("VEHICLE", "BUS"), source_scope="
             if a==b:continue
             if (a in lanes or b in lanes) and a in source_indices and b in source_indices:
                 links.setdefault(source_indices[a][-1], []).append(source_indices[b][0])
-    # Use native lane caps to close uncovered parts of the road graph.
     prior_count = len(meshes)
     closure = close_surface_connections(meshes, {i: [i] for i in range(len(meshes))}, links)
     for record, mesh in zip(closure["patches"], meshes[prior_count:]):
@@ -283,7 +284,6 @@ def restore_surfaces(scene, roads, lane_types=("VEHICLE", "BUS"), source_scope="
     native_triangles = np.concatenate([mesh_triangles(m) for m in native.values()])
     restored_union = shapely.union_all(shapely.polygons(native_triangles[:, :, :2]))
     old_triangles = np.concatenate([mesh_triangles(m) for m in original])
-    # Limit the coverage union to triangles intersecting the measured footprint.
     coverage_unions = []
     def local_coverage(triangles, label):
         polygons = shapely.polygons(triangles[:, :, :2])
@@ -292,7 +292,6 @@ def restore_surfaces(scene, roads, lane_types=("VEHICLE", "BUS"), source_scope="
         record = dict(label=label, initial_validity=shapely.is_valid_reason(coverage),
                       initial_area_m2=coverage.area, method="triangle_union")
         if not coverage.is_valid:
-            # Union nested polygon shells before measuring their area.
             coverage = shapely.union_all(shapely.get_parts(coverage))
             record["method"] = "union_invalid_coverage_parts"
             if not coverage.is_valid:
@@ -341,11 +340,11 @@ def restore_surfaces(scene, roads, lane_types=("VEHICLE", "BUS"), source_scope="
         "native_surface_overlaps": native_overlaps, "native_vs_retained_surface_overlaps": retained_overlaps,
         "fine_coarse_interfaces": seam_report(scene, lanes),
         "limitations": [
-            "This file changes physical/render surfaces only. No OpenDRIVE file, centerline, topology, lane ID, native lane width or waypoint roll is changed.",
-            "Native waypoint roll is zero; the report measures reference-height residuals against the physical mesh.",
-            "Overlapping native junction surfaces and fine/coarse transverse mismatches are measured, not averaged or flattened.",
-            "Interior surface heights are explicit interpolation of boundary measurements, not surveyed interior samples.",
-            "Coarse and generated connector meshes are kept exactly; terrain carving, asset export and physical driving are separate steps.",
+            "Only the physical and rendered surfaces change. OpenDRIVE and native lane geometry stay fixed.",
+            "Height residuals compare the mesh to native waypoints with zero roll.",
+            "The report records junction overlaps and cross-slope differences before correction.",
+            "Interior heights are interpolated from measured boundaries.",
+            "Coarse and connector meshes stay fixed. Terrain carving, asset export, and driving follow separately.",
         ],
     }
     output = {**roads, "meshes": meshes, "connection_closure": combined_closure,

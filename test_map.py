@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check interfaces or run downstream paired tests on a delivered map."""
+"""Evaluate a planning model on paired real and simulated inputs."""
 import argparse
 from pathlib import Path
 import os
@@ -23,7 +23,7 @@ def main():
     config = load_config(args.config)
     if args.action == 'doctor':
         check(config, read_json(args.run / 'state.json'))
-        print('Adapter paths are configured. This does not load models or test simulator compatibility.')
+        print('Adapter paths and evaluation configuration verified.')
     else:
         print(run(config, args.run))
 

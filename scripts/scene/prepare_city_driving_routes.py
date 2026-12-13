@@ -1,4 +1,4 @@
-"""Select source-supported junction routes using geometry and observed ego heading."""
+"""Select junction routes from lane geometry and recorded vehicle headings."""
 import argparse
 import json
 from pathlib import Path
@@ -64,8 +64,6 @@ def prepare(scene, data_root, output):
                     entry_xy, exit_xy = np.array(lines[start].coords[0]), np.array(lines[end].coords[-1])
                     if np.linalg.norm(exit_xy - entry_xy) < 60.:
                         continue
-                    # Prefer the observed incoming direction and a compact
-                    # traversal. All route choices precede native testing.
                     score = 100 * direction_error + .1 * length + .2 * lines[start].distance(shapely.Point(position[:2]))
                     choices.append((score, key, path, length, direction_error))
         if not choices:

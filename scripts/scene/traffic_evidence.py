@@ -1,8 +1,4 @@
-"""Extract following and signal-response intervals from vehicle trajectory logs.
-
-Vehicle lengths are measured from the spawned actors in meters.
-"""
-
+"""Extract following and signal-response intervals from vehicle trajectory logs."""
 import argparse
 import json
 import math
@@ -18,7 +14,6 @@ def _light(row, light_id):
 
 
 def _runs(rows, keys):
-    """Consecutive recorded frames with the same nonempty observation key."""
     start = None
     for i, key in enumerate(keys):
         same = i > 0 and key == keys[i - 1] and rows[i]["frame"] == rows[i - 1]["frame"] + 1
@@ -53,7 +48,6 @@ def red_green_events(rows):
                 if vehicle is None or row["frame"] != previous["frame"] + 1:
                     break
                 state = _light(row, light_id)
-                # Reset stationary time when the stop interval ends.
                 if vehicle.get("agent_red_light_id") not in (None, light_id):
                     break
                 if state != "Green":
@@ -118,7 +112,6 @@ def following_events(rows, vehicle_lengths_m):
             duration = rows[end]["sim_time_s"] - rows[start]["sim_time_s"]
             if duration < 1.0 - 1e-9:
                 continue
-            # Measure the vehicle response across alternating throttle and brake commands.
             braking = [i for i in range(start, end + 1)
                        if rows[i]["vehicles"]["ego"]["control"]["brake"] >= 0.2]
             moving_brakes = [i for i in braking if rows[i]["vehicles"]["ego"]["speed_kmh"] > 5]
@@ -215,7 +208,7 @@ def evaluate_traffic_evidence(rows, vehicle_lengths_m):
                        "leader_stop_response": bool(following), "vehicles_beyond_50m_update": bool(far_motion)},
             "vehicle_lengths_m": vehicle_lengths_m, "red_green_events": red_green,
             "following_events": following, "far_motion_intervals": far_motion,
-            "scope": "Observed continuous trajectory intervals; not formal signal compliance or a controlled causal attribution."}
+            "scope": "Continuous vehicle trajectories for reviewing following behavior and signal response."}
 
 
 def main():

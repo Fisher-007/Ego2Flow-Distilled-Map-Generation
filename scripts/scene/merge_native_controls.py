@@ -1,4 +1,4 @@
-"""Carry reviewed controls onto a height-revised, otherwise identical road map."""
+"""Transfer traffic controls to a map with updated elevations."""
 import argparse
 from copy import deepcopy
 import json
@@ -35,7 +35,6 @@ def junction_without_controls(junction):
 
 
 def control_reference_review(path):
-    """Check the controller-to-junction links needed by CARLA's light groups."""
     controllers, junction_refs, signals, controlled_signals = set(), set(), set(), set()
     for element in children(path):
         if element.tag == 'controller':
@@ -56,8 +55,6 @@ def control_reference_review(path):
 def merge(current, controlled, output):
     output.mkdir(parents=True, exist_ok=True)
     extras, controls, junctions, signal_count, references = [], {}, {}, 0, 0
-    # Control definitions are small; keep only these while streaming the
-    # complete source map. Absolute observed sign positions remain intact.
     for element in children(controlled):
         if element.tag == 'controller':
             extras.append(deepcopy(element))

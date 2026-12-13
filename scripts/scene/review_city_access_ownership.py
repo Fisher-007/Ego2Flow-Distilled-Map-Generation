@@ -63,7 +63,7 @@ def review(scene,batch,selection):
         source_ids={k for a in row['current_accesses']for k,_,_ in a['source_path']}
         row['source_connections']=[c for c in connections if c.get('via')in source_ids]
         row['source_road_tags']={k:coarse[k].get('source_tags',{})for k in source_ids if not coarse[k].get('internal')}
-    return dict(regions=regions,proposals=proposals,plot_options={k:selection[k]for k in ['context_depth','context_padding_m','label_context','draw_proposed_source_paths','minimum_transition_m']if k in selection},interpretation='Minimum transition is zero only for source ownership evidence. Proposals are not generated road geometry. The Agent must verify complete observed movement, permissions and source coverage before any replacement.')
+    return dict(regions=regions,proposals=proposals,plot_options={k:selection[k]for k in ['context_depth','context_padding_m','label_context','draw_proposed_source_paths','minimum_transition_m']if k in selection},interpretation='A zero-length transition is an ownership proposal. Verify the entire observed movement, permissions, and coverage before replacement.')
 
 
 def plot(scene,report,output):

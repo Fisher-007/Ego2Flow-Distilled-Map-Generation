@@ -21,7 +21,7 @@ check. Assess model behavior, adapter alignment, and map geometry separately.
 
 Prepare a representative source-time camera/actor replay using prepare_replay_clip
 and replay_dynamic_history with the configured source log, split, frame interval,
-scene, and camera. Keep parked context and removable traffic actors separately
+scene, and camera. Use the final road, terrain and pedestrian meshes for actor placement. Check the replay's missing-support tracks and the installed vehicle's wheel clearances near a changed roadside. Keep parked context and removable traffic actors separately
 recorded. Replay evaluates camera alignment and scene preservation; physical driving
 is evaluated by the control runs.
 

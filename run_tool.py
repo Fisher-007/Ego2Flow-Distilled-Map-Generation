@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run one registered construction tool with the configured software and resources."""
+"""List and run map construction tools."""
 import argparse
 import json
 import os
@@ -23,7 +23,6 @@ def launch_spec(config, identity, arguments):
         raise ValueError('Unknown tool; use run_tool.py list: ' + identity)
     entry = tool['entrypoint']
     arguments = list(arguments)
-    # Fill omitted software-path arguments from the build configuration.
     defaults = {
         'generate_corridor': {'--source-dir': config['scenario_dreamer_source']},
         'generate_access_group': {'--source-dir': config['scenario_dreamer_source']},

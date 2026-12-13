@@ -1,26 +1,15 @@
-"""Match BasicAgent signal responses to source-bound OpenDRIVE routes.
-
-The adapter uses affected lane references, speed-dependent stopping distance,
-and emergency braking. The optional yellow_stop setting adds a yellow-phase
-stopping decision for background traffic.
-"""
+"""Match BasicAgent signal responses to source-bound OpenDRIVE routes."""
 import math
+from functools import lru_cache
 import types
 from shapely.geometry import LineString, Point
 
 
 def yellow_stopping_distance(speed_mps, deceleration_mps2, reaction_time_s, buffer_m):
-    """Estimate stopping distance from current speed."""
     return speed_mps * reaction_time_s + speed_mps**2 / (2 * deceleration_mps2) + buffer_m
 
 
 def upstream_signal_waypoint(native_map, waypoint, distance=3.):
-    """Match CARLA's trigger shift, constrained to this actual lane section.
-
-    CARLA uses decreasing s on negative lanes and increasing s on positive
-    lanes. Native queries find the section boundary without parsing a city-size
-    OpenDRIVE string separately for each traffic vehicle.
-    """
     direction = -1 if waypoint.lane_id < 0 else 1
 
     def at(shift):
@@ -43,13 +32,24 @@ def upstream_signal_waypoint(native_map, waypoint, distance=3.):
     return at(max(0., low - 1e-5))
 
 
+@lru_cache(maxsize=128)
+def signal_station_is_preserved(native_map, signal_id):
+    names = {landmark.name for landmark in native_map.get_all_landmarks_from_id(str(signal_id))}
+    return bool(names) and all(name.startswith('MAP_SourceStation_') for name in names)
+
+
+def signal_trigger_waypoint(native_map, waypoint, signal_id):
+    if signal_station_is_preserved(native_map, str(signal_id)):
+        return waypoint
+    return upstream_signal_waypoint(native_map, waypoint)
+
+
 def install_route_signal_detection(agent, plan, yellow_stop=None, affected_waypoints=None, route_lane_keys=None):
     import carla
     from agents.navigation.basic_agent import TrafficLightDetectionResult
 
     route = LineString([(wp.transform.location.x, wp.transform.location.y) for wp, _ in plan])
     pairs = {(wp.road_id, wp.section_id, wp.lane_id) for wp, _ in plan}
-    # Use the complete source route to recover sections skipped by controller sampling.
     pairs.update(tuple(map(int, key)) for key in (route_lane_keys or []))
     lane_types = {wp.lane_type for wp, _ in plan}
     candidates = []
@@ -67,13 +67,13 @@ def install_route_signal_detection(agent, plan, yellow_stop=None, affected_waypo
             if route.distance(point) > .25:
                 continue
             station = route.project(point)
-            # TrafficLightComponent::InitializeSign clips the upstream shift
-            # to the affected lane's section; preserve its actual lane ID.
-            trigger = upstream_signal_waypoint(agent._map, wp)
+            signal_id = str(light.get_opendrive_id())
+            trigger = signal_trigger_waypoint(agent._map, wp, signal_id)
             trigger_station = route.project(Point(trigger.transform.location.x, trigger.transform.location.y))
             candidates.append({'actor': light, 'signal_id': light.get_opendrive_id(),
                 'road_id': wp.road_id, 'lane_id': wp.lane_id, 'section_id': wp.section_id, 'reference_s_m': wp.s, 'lane_type': str(wp.lane_type),
-                'reference_route_station_m': station, 'trigger_route_station_m': trigger_station})
+                'reference_route_station_m': station, 'trigger_route_station_m': trigger_station,
+                'source_station_preserved': signal_station_is_preserved(agent._map, signal_id)})
     candidates.sort(key=lambda c: c['reference_route_station_m'])
     agent.route_signal_diagnostic = None
     yellow_decisions = {}
@@ -86,15 +86,12 @@ def install_route_signal_detection(agent, plan, yellow_stop=None, affected_waypo
         station = route.project(Point(position.x, position.y))
         forward_extent = self._vehicle.bounding_box.extent.x
         self.route_signal_diagnostic = None
-        # Process signal references in travel order, activating the next after passing the first.
         ahead = [c for c in candidates if c['reference_route_station_m'] >= station + forward_extent]
         active = [c for c in ahead if c['reference_route_station_m'] - ahead[0]['reference_route_station_m'] <= 1e-4] if ahead else []
-        # Keep the yellow-phase decision stable through speed changes.
         if yellow_stop is not None:
             for candidate in candidates:
                 if candidate['actor'].get_state() != carla.TrafficLightState.Yellow:
                     yellow_decisions.pop(candidate['actor'].id, None)
-        # Retain the red latch and accepted yellow stop through the stop phase.
         cached = self._last_traffic_light
         cached_red = cached is not None and cached.get_state() == carla.TrafficLightState.Red
         cached_yellow_stop = (cached is not None and cached.get_state() == carla.TrafficLightState.Yellow
@@ -110,7 +107,6 @@ def install_route_signal_detection(agent, plan, yellow_stop=None, affected_waypo
         for candidate in active:
             light = candidate['actor']
             distance = candidate['trigger_route_station_m'] - station
-            # Release references passed by the vehicle front.
             if candidate['reference_route_station_m'] < station + forward_extent:
                 continue
             if distance > threshold:

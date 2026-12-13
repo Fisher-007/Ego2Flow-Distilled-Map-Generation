@@ -1,8 +1,4 @@
-"""Initialize and manage inferred parked vehicles as native CARLA actors.
-
-Vehicles settle on support surfaces, then hold their poses until selected
-for release or removal.
-"""
+"""Initialize and manage inferred parked vehicles as native CARLA actors."""
 import argparse
 import json
 from pathlib import Path

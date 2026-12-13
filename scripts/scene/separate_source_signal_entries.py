@@ -1,4 +1,4 @@
-"""Realize reviewed single-entry timing for selected source controller groups."""
+"""Assign separate green phases to conflicting approaches."""
 import argparse
 import json
 from pathlib import Path
@@ -66,7 +66,7 @@ def main():
     ET.ElementTree(root).write(a.output / "control.net.xml", encoding="utf-8", xml_declaration=True)
     report = dict(conditions=spec, source_network=str(a.network), controllers=rows,
                   source_geometry_and_connections_unchanged=True,
-                  scope="Explicit inferred simulator timing for reviewed incompatible co-releases; not observed city signal timing.")
+                  scope="Inferred simulator timing for approaches with conflicting releases.")
     (a.output / "review.json").write_text(json.dumps(report, indent=2) + "\n")
     print(dict(revised_controllers=len(rows), retained_source_geometry=True), flush=True)
 

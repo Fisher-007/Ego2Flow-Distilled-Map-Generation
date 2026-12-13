@@ -1,9 +1,4 @@
-"""Share one observed physical signal group across selected approaches.
-
-Per-approach geometry and phase bindings come from add_observed_signal_entries.
-OpenDRIVE signal references retain their separate lane validities while one
-logical identity drives the measured physical heads.
-"""
+"""Share one observed physical signal group across selected approaches."""
 import argparse
 from copy import deepcopy
 import json
@@ -51,8 +46,8 @@ def compile_grouped(scene, metadata, navigation, conditions, output):
                 sid = element.get('id')
                 if sid not in selected or sid == primary:
                     continue
-                if element.tag != 'signal':
-                    raise ValueError('Expected the newly compiled per-approach signal definition')
+                if element.tag not in ('signal', 'signalReference'):
+                    raise ValueError('Expected a newly compiled signal definition or reference')
                 ref = ET.Element('signalReference', id=primary, s=element.get('s'),
                                  t=element.get('t'), orientation=element.get('orientation'))
                 for validity in element.findall('validity'):
@@ -88,7 +83,7 @@ def compile_grouped(scene, metadata, navigation, conditions, output):
         raise ValueError('Grouped signal references differ from selected source approaches')
     manifest.update(bindings=list(bindings.values()), native_group_members=list(members.values()),
                     signal_count=len(bindings), controller_count=len(bindings),
-                    signal_reference_count=sum(len(x['references']) for x in grouping),
+                    signal_reference_count=sum(e.get('id') in bindings for e in root.findall('road/signals/signalReference')),
                     physical_grouping=grouping)
     manifest['validation'].update(carla_offline_grouped_lane_references_match=True,
                                   runtime_actor_and_stop_response_checked=False)
@@ -100,7 +95,8 @@ def compile_grouped(scene, metadata, navigation, conditions, output):
                   physical_groups=grouping, native_reference_checks=checks,
                   source_road_geometry_topology_permissions_unchanged=True,
                   source_junction_connections_unchanged=True,
-                  scope='Explicit source group with identical phase sequences and native signal references. Source timing provenance is retained. Physical heads, saved controller and affected-lane response require runtime validation.')
+                  scope='Signal group with matching phase sequences and native references. Verify the installed heads, '
+                        'controller, and lane response in CARLA.')
     (output / 'roads.xodr').write_text(text)
     for name, value in [('signal_bindings', manifest), ('review', report)]:
         (output / (name + '.json')).write_text(json.dumps(value, indent=2) + '\n')

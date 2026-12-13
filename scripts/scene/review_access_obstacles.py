@@ -41,7 +41,6 @@ def main():
     candidate["fusion_map"]["lanes"]=[candidate_lanes[l["id"]]for l in candidate["fusion_map"]["lanes"]]
     refreshed,passage_review=realize(candidate)
     (a.output/"passage_refresh_review.json").write_text(json.dumps(passage_review,indent=2)+"\n")
-    # Write the building candidate for subsequent road application and native review.
     building_source=dict(source,buildings=refreshed["buildings"],building_passage_source_buildings=refreshed["building_passage_source_buildings"],building_passage_review=passage_review)
     (a.output/"source_with_candidate_passages.json").write_text(json.dumps(building_source,separators=(",",":"))+"\n")
     new_volumes=BuildingVolumes(refreshed["buildings"])
@@ -62,7 +61,7 @@ def main():
             ax.set_xlim(lo[0],hi[0]);ax.set_ylim(lo[1],hi[1]);ax.set_aspect("equal");ax.set_title(item["region"]+" | passage refresh: "+str(item["after_source_passage_refresh"]["passed"]));ax.grid(alpha=.2)
         for ax in list(axes.flat)[len(diagnostics[start:start+4]):]:ax.axis("off")
         fig.suptitle("Actual generated road vs original source: blue candidate, green source, red building footprint (height detailed in JSON)");fig.tight_layout();fig.savefig(a.output/f"obstacles_{start//4:02d}.png",dpi=130);plt.close(fig)
-    report=dict(source_scene=str(source_path),application=str(a.application),configured_regions=len(manifest["records"]),rejected_application_regions=len(rejected),after_source_passage_refresh_passed=sum(x["after_source_passage_refresh"]["passed"]for x in diagnostics),records=diagnostics,scope="Diagnostic geometry and source-tagged passage dependency refresh, not acceptance of all roads or removal of building evidence.")
+    report=dict(source_scene=str(source_path),application=str(a.application),configured_regions=len(manifest["records"]),rejected_application_regions=len(rejected),after_source_passage_refresh_passed=sum(x["after_source_passage_refresh"]["passed"]for x in diagnostics),records=diagnostics,scope="Access geometry and passage dependencies from building tags.")
     (a.output/"review.json").write_text(json.dumps(report,indent=2)+"\n");print({k:v for k,v in report.items()if k!="records"},flush=True)
 
 

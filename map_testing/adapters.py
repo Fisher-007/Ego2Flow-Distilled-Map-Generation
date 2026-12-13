@@ -56,7 +56,6 @@ def evidence_paths(items, base):
 
 
 def execute(adapter, request, directory, resources, environment=None):
-    """Execute an argument array and record outputs in a new directory."""
     check_adapter(adapter)
     directory = Path(directory).resolve()
     directory.mkdir(parents=True, exist_ok=False)

@@ -1,4 +1,4 @@
-"""Bind reviewed source canopy anchors to actual final terrain triangles."""
+"""Anchor tree canopies to the terrain mesh."""
 import argparse
 from copy import deepcopy
 import json
@@ -42,7 +42,8 @@ def prepare(evidence, terrain):
     result['unsupported_source_anchors']=unsupported
     result['support_review']=dict(input_selected=len(evidence['canopy_candidates']),supported=len(accepted),
         unsupported=len(unsupported),changes=changes,
-        scope='Source XY and absolute observed crown tops are unchanged. Unsupported anchors remain in the source record; no tree is placed on a guessed bridge or moved off a road.')
+        scope='Canopy anchors retain their observed XY and crown heights. Keep unsupported anchors in the source record '
+              'until the ground layer is known.')
     return result
 
 def main():

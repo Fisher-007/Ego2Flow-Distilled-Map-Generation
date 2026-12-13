@@ -150,7 +150,7 @@
       "stages": [
         "coarse"
       ],
-      "description": "Build OSM/SUMO roads, terrain and source building masses.",
+      "description": "Build OSM/SUMO roads, terrain and buildings. Flag same-level pavement and vehicle conflicts.",
       "entrypoint": {
         "kind": "module",
         "target": "scripts.scene.build_coarse",
@@ -249,7 +249,7 @@
       "stages": [
         "fusion"
       ],
-      "description": "Fuse the reviewed AV2 assembly with the complete coarse city scene.",
+      "description": "Fuse AV2 and OSM, fit inferred road widths between buildings and report remaining clearance issues.",
       "entrypoint": {
         "kind": "module",
         "target": "scripts.scene.fuse_city_sources",
@@ -628,7 +628,7 @@
       "stages": [
         "appearance"
       ],
-      "description": "Add selected AV2 material families to the graph and prepare Cosmos conditions.",
+      "description": "Register source-supported material choices and prepare Cosmos cases for new finishes.",
       "entrypoint": {
         "kind": "module",
         "target": "scripts.scene.prepare_city_materials",
@@ -642,7 +642,7 @@
       "outputs": [
         "graph.json",
         "conditions.json",
-        "materials/*/case.json"
+        "materials/cases.json"
       ]
     },
     {
@@ -673,18 +673,19 @@
       "stages": [
         "appearance"
       ],
-      "description": "Convert approved generated wall proposals into periodic native material tiles.",
+      "description": "Assemble retained recipes, reviewed Cosmos tiles and optional source-photo candidates.",
       "entrypoint": {
         "kind": "module",
         "target": "scripts.assets.materialize_frontage_materials",
         "environment": "map"
       },
       "inputs": [
-        "root containing per-family case.json and generated/generated_000.png"
+        "prepared materials directory and generated images for new cases",
+        "optional photo family, av2_reference.png and tile repeat length in metres"
       ],
       "outputs": [
         "per-family basecolor.png",
-        "materials.json"
+        "materials.json and optional materials_photo.json"
       ]
     },
     {
@@ -1218,6 +1219,7 @@
     {
       "id": "render_city_views",
       "stages": [
+        "compile",
         "static_review"
       ],
       "description": "Render actual calibrated native Area views and optional geometry/material buffers.",
@@ -2474,7 +2476,7 @@
         "appearance",
         "compile"
       ],
-      "description": "Bind reviewed generated ground materials to all manifest surface tiles with exact mesh and numeric transform preservation.",
+      "description": "Bind selected ground materials to native surface tiles while preserving their meshes and transforms.",
       "entrypoint": {
         "kind": "module",
         "target": "scripts.build.configure_city_surface_materials",
@@ -2851,16 +2853,15 @@
       "stages": [
         "structure"
       ],
-      "description": "Project only explicitly selected inferred bridge and approach heights over retained lower physical surfaces, preserving source planar geometry and topology.",
+      "description": "Fit tagged bridge decks to connected approaches or apply a reviewed clearance over lower roads.",
       "entrypoint": {
         "kind": "module",
         "target": "scripts.scene.project_bridge_profiles",
         "environment": "map"
       },
       "inputs": [
-        "source scene",
-        "retained lower physical road meshes",
-        "source_bridge_profile conditions"
+        "fused scene",
+        "--from-approaches or lower road meshes and source_bridge_profile conditions"
       ],
       "outputs": [
         "scene.json",
@@ -2892,7 +2893,8 @@
       "id": "measure_road_layer_clearance",
       "stages": [
         "compile",
-        "static_review"
+        "static_review",
+        "dynamic_review"
       ],
       "description": "Measure exact physical vertical separation at triangle intersection vertices for declared source-owned upper/lower road layers.",
       "entrypoint": {
@@ -3117,7 +3119,8 @@
       "id": "prepare_observation_views",
       "stages": [
         "source_selection",
-        "information"
+        "information",
+        "static_review"
       ],
       "description": "Select source camera views along the trajectory by distance, heading, and time.",
       "entrypoint": {
@@ -3135,6 +3138,7 @@
     {
       "id": "render_source_views",
       "stages": [
+        "compile",
         "static_review",
         "dynamic_review"
       ],
@@ -3276,6 +3280,27 @@
       ],
       "outputs": [
         "OpenDRIVE and STOP bindings"
+      ]
+    },
+    {
+      "id": "plan_outer_roadsides",
+      "stages": [
+        "information",
+        "structure",
+        "compile",
+        "static_review"
+      ],
+      "description": "Measure missing street curbs and terrain joins along the fused road network.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.plan_outer_roadsides",
+        "environment": "map"
+      },
+      "inputs": [
+        "scene, final roads, terrain, observed profiles and existing pedestrian meshes"
+      ],
+      "outputs": [
+        "curb_profiles.json and roadside_coverage.json"
       ]
     },
     {
@@ -3496,6 +3521,28 @@
       ]
     },
     {
+      "id": "measure_road_appearance",
+      "stages": [
+        "appearance",
+        "compile",
+        "static_review"
+      ],
+      "description": "Compare pavement detail, brightness and color in calibrated source and native driving views.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.measure_road_appearance",
+        "environment": "map"
+      },
+      "inputs": [
+        "road view plan",
+        "native captures, material bindings and capture conditions",
+        "calibration or review split"
+      ],
+      "outputs": [
+        "per-view measurements, group summaries and recurring differences"
+      ]
+    },
+    {
       "id": "adjust_surface_response",
       "stages": [
         "appearance",
@@ -3664,6 +3711,871 @@
       ],
       "outputs": [
         "signal binding checks and source-state capture"
+      ]
+    },
+    {
+      "id": "download_trajectory_views",
+      "stages": [
+        "source_selection",
+        "fusion",
+        "information",
+        "static_review"
+      ],
+      "description": "Select synchronized AV2 camera keyframes along a trajectory from the official source listings.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.data.download_av2_trajectory_views",
+        "environment": "map"
+      }
+    },
+    {
+      "id": "reconstruct_selected_source_ground",
+      "stages": [
+        "fusion",
+        "structure",
+        "compile"
+      ],
+      "description": "Reconstruct selected roads and terrain from registered AV2 ground heights.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.reconstruct_selected_source_ground",
+        "environment": "map"
+      }
+    },
+    {
+      "id": "source_period_assets",
+      "stages": [
+        "compile",
+        "static_review",
+        "dynamic_review",
+        "delivery"
+      ],
+      "description": "Apply or remove a source-period asset layer in the selected running map.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.source_period_assets",
+        "environment": "map"
+      }
+    },
+    {
+      "id": "request_pedestrian_beacon",
+      "stages": [
+        "dynamic_review"
+      ],
+      "description": "Request a crossing on a configured native pedestrian hybrid beacon.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.pedestrian_hybrid_beacon",
+        "environment": "map"
+      }
+    },
+    {
+      "id": "isolate_engine_modules",
+      "stages": [
+        "compile"
+      ],
+      "description": "Prepare module registries in a private Unreal installation.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.env.isolate_engine_modules",
+        "environment": "map"
+      }
+    },
+    {
+      "id": "propose_observed_curbs",
+      "stages": [
+        "information",
+        "static_review"
+      ],
+      "description": "Measure candidate roadside rises against the local road crossfall and crossing openings in registered AV2 LiDAR.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.propose_observed_curbs",
+        "environment": "map"
+      },
+      "inputs": [
+        "fused scene and one registered AV2 sensor log",
+        "optional access polygons in map ENU"
+      ],
+      "outputs": [
+        "candidates.json with profiles, per-station rises and source sweeps"
+      ]
+    },
+    {
+      "id": "audit_surface_continuity",
+      "stages": [
+        "information",
+        "structure",
+        "compile",
+        "static_review"
+      ],
+      "description": "Measure road and ground coverage, same-level joins, terrain protrusions and curb profiles in physical meshes and CARLA.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.audit_surface_continuity",
+        "environment": "map"
+      },
+      "inputs": [
+        "fused scene, physical roads and terrain",
+        "roadside conditions, sidewalk meshes and revision",
+        "loaded map and --source-mapping road_lane_ids.json for native bridge probes"
+      ],
+      "outputs": [
+        "geometry.json, curb_profiles.json and native.json",
+        "surface_continuity.json"
+      ]
+    },
+    {
+      "id": "repair_surface_gaps",
+      "stages": [
+        "structure",
+        "compile"
+      ],
+      "description": "Repair selected gaps, pavement folds and terrain contacts. Check for newly exposed terrain before saving a grade change.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.repair_surface_gaps",
+        "environment": "map"
+      },
+      "inputs": [
+        "geometry.json and selected gap IDs with evidence",
+        "physical roads and terrain, fused scene for a source apron, native.json for residual terrain contacts"
+      ],
+      "outputs": [
+        "road and terrain meshes, gap measurements and selected approach fits"
+      ]
+    },
+    {
+      "id": "measure_bridge_crossfall",
+      "stages": [
+        "structure",
+        "compile",
+        "static_review"
+      ],
+      "description": "Compare adjacent bridge lanes and trace the deck between them.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.measure_bridge_crossfall",
+        "environment": "map"
+      },
+      "inputs": [
+        "--scene, --opendrive, --rise-m and --output",
+        "Optional --port and --world-id for native measurements"
+      ],
+      "outputs": [
+        "Bridge profiles and separate peaks inside and outside the region"
+      ]
+    },
+    {
+      "id": "inspect_lane_boundary_terrain",
+      "stages": [
+        "structure",
+        "compile",
+        "static_review"
+      ],
+      "description": "Locate raised terrain between adjacent driving lanes in the native audit.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.inspect_lane_boundary_terrain",
+        "environment": "map"
+      },
+      "inputs": [
+        "--audit, --opendrive and --output"
+      ],
+      "outputs": [
+        "Source locations and measured terrain windows"
+      ]
+    },
+    {
+      "id": "review_surface_gaps",
+      "stages": [
+        "static_review"
+      ],
+      "description": "Match surface findings to observed traffic use, walking details and measured driving sections.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.review_surface_gaps",
+        "environment": "map"
+      },
+      "inputs": [
+        "--audit and --output",
+        "Optional --sites, --outside-travel, --roadside-use, --walking-impact, --outer-joints and --driving-surfaces evidence"
+      ],
+      "outputs": [
+        "Measured dispositions, remaining alert count and remaining_ids"
+      ]
+    },
+    {
+      "id": "walk_selected_interfaces",
+      "stages": [
+        "static_review",
+        "dynamic_review"
+      ],
+      "description": "Traverse selected source paths with a native walker and inspect recorded stops.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.walk_selected_interfaces",
+        "environment": "map"
+      },
+      "inputs": [
+        "--conditions and --output",
+        "--port for the running map"
+      ],
+      "outputs": [
+        "Trajectory, driver-relevant access evidence and native support measurements"
+      ]
+    },
+    {
+      "id": "probe_stopped_walk",
+      "stages": [
+        "static_review",
+        "dynamic_review"
+      ],
+      "description": "Measure obstructions at a recorded pedestrian stop on the running map.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.probe_stopped_walk",
+        "environment": "map"
+      },
+      "inputs": [
+        "--conditions, --port, --output"
+      ],
+      "outputs": [
+        "Native collision returns along the recorded approach"
+      ]
+    },
+    {
+      "id": "separate_saved_sidewalks",
+      "stages": [
+        "information",
+        "structure",
+        "compile",
+        "static_review"
+      ],
+      "description": "Recover the collision meshes of saved sidewalks from exported surface sections.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.separate_saved_sidewalks",
+        "environment": "map"
+      },
+      "inputs": [
+        "--terrain, --ownership, --snapshot, --output"
+      ],
+      "outputs": [
+        "Terrain, sidewalk meshes and source section ownership"
+      ]
+    },
+    {
+      "id": "package_surface_review",
+      "stages": [
+        "delivery"
+      ],
+      "description": "Package walking observations and original surface measurements with the map.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.build.package_surface_review",
+        "environment": "map"
+      },
+      "inputs": [
+        "--workspace, --static-review, --surface-continuity, --output"
+      ],
+      "outputs": [
+        "Review and measurements with release-relative evidence paths"
+      ]
+    },
+    {
+      "id": "align_inferred_facade_collision",
+      "stages": [
+        "structure"
+      ],
+      "description": "Project inferred trim collision onto the source wall along a registered vehicle passage, using the original facade design and native triangles.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.align_inferred_facade_collision",
+        "environment": "map"
+      },
+      "inputs": [
+        "geometry",
+        "selection",
+        "output"
+      ],
+      "outputs": [
+        "collision_geometry.json",
+        "facade_collision.json"
+      ]
+    },
+    {
+      "id": "capture_recorded_driver_view",
+      "stages": [
+        "structure",
+        "appearance",
+        "static_review",
+        "dynamic_review"
+      ],
+      "description": "Capture a complete driver frame from an actual vehicle pose with the documented camera offset.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.capture_recorded_driver_view",
+        "environment": "map"
+      },
+      "inputs": [
+        "recorded vehicle frame and body pose",
+        "seat offset in CARLA vehicle coordinates",
+        "target CARLA world ID and RPC"
+      ],
+      "outputs": [
+        "same-frame driver RGB, depth and semantic IDs",
+        "camera matrices and candidate openings across the full view"
+      ]
+    },
+    {
+      "id": "capture_recorded_ride_surface",
+      "stages": [
+        "structure",
+        "appearance",
+        "static_review",
+        "dynamic_review"
+      ],
+      "description": "Revisit registered pavement from the forward pose of a rider who passed the site in the loaded city.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.capture_recorded_ride_surface",
+        "environment": "map"
+      },
+      "inputs": [
+        "completed ride with measured CARLA rotations and body box",
+        "original ENU bank positions and source",
+        "RPC of the same CARLA world"
+      ],
+      "outputs": [
+        "forward RGB, depth and semantic image at the same frame",
+        "actual native support height and projected pixel for each bank",
+        "saved body pose and estimated rider eye height",
+        "full-frame candidates for openings between road, paint, sidewalk or terrain"
+      ]
+    },
+    {
+      "id": "compare_av2_street_grades",
+      "stages": [
+        "information",
+        "structure",
+        "static_review",
+        "dynamic_review"
+      ],
+      "description": "Measure how two AV2 acquisitions agree in height across the same registered vehicle lanes.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.compare_av2_street_grades",
+        "environment": "map"
+      },
+      "inputs": [
+        "street anchor and direction in map ENU",
+        "two original AV2 vector maps and their registered camera metadata"
+      ],
+      "outputs": [
+        "per-cell vector and raster heights, source lane IDs, signed differences along the street and counts of common observations"
+      ]
+    },
+    {
+      "id": "compare_lane_pole_source",
+      "stages": [
+        "information",
+        "structure",
+        "static_review"
+      ],
+      "description": "Register an upright base and mast against original AV2 lanes, occupied vehicle boxes, LiDAR beams and photographs.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.compare_lane_pole_source",
+        "environment": "map"
+      },
+      "inputs": [
+        "native pole clearance report and component names",
+        "same-log AV2 registration, poses, vector map and LiDAR"
+      ],
+      "outputs": [
+        "source.json and source-camera.jpg when projected photographs are available"
+      ]
+    },
+    {
+      "id": "compare_wheel_crossfalls",
+      "stages": [
+        "information",
+        "structure",
+        "static_review",
+        "dynamic_review"
+      ],
+      "description": "Compare the two real wheel supports on each axle with the local surveyed ground plane at the same coordinates.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.compare_wheel_crossfalls",
+        "environment": "map"
+      },
+      "inputs": [
+        "native first-hit wheel heights and axle indices from a registered ride",
+        "one or more same-layer ground surveys in map-local XY"
+      ],
+      "outputs": [
+        "signed native and surveyed angles, wheel coordinates and survey support per axle and frame"
+      ]
+    },
+    {
+      "id": "find_observed_passages",
+      "stages": [
+        "information",
+        "structure",
+        "static_review",
+        "dynamic_review"
+      ],
+      "description": "Find measured AV2 passages across a source-delineated traffic surface on the selected road level.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.find_observed_passages",
+        "environment": "map"
+      },
+      "inputs": [
+        "registered AV2 sensor log and camera",
+        "observed pavement polygon with any holes and its ground height range",
+        "optional traffic participant category"
+      ],
+      "outputs": [
+        "track IDs, original poses, supported in-area frames, distance and time for each passage"
+      ]
+    },
+    {
+      "id": "inspect_double_yellow",
+      "stages": [
+        "appearance",
+        "static_review"
+      ],
+      "description": "Find intervals where an AV2 driver can see two yellow strokes and the aligned native road shows fewer.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.inspect_double_yellow",
+        "environment": "map"
+      },
+      "inputs": [
+        "original AV2 sensor log",
+        "paired source and native capture directories",
+        "output"
+      ],
+      "outputs": [
+        "calibrated camera, lane side, distance interval and example pixel for visual inspection"
+      ]
+    },
+    {
+      "id": "inspect_pavement_faces",
+      "stages": [
+        "information",
+        "static_review"
+      ],
+      "description": "Locate driver-visible upright pavement in AV2 motor lanes and surveyed drivable areas using registered RGB, semantics and optical depth.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.inspect_pavement_faces",
+        "environment": "map"
+      },
+      "inputs": [
+        "original AV2 sensor log with its vector map",
+        "one or more calibrated render_av2_view directories from that log"
+      ],
+      "outputs": [
+        "source and rendered image paths, candidate pixels, original lanes or measured drivable areas, visible normals and native ENU positions"
+      ]
+    },
+    {
+      "id": "inspect_vehicle_contacts",
+      "stages": [
+        "structure",
+        "compile",
+        "static_review",
+        "dynamic_review"
+      ],
+      "description": "Read the saved components that intersect a measured impact ray, oriented body sweep or original vehicle movement component at a registered pose.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.build.inspect_vehicle_contacts",
+        "environment": "map"
+      },
+      "inputs": [
+        "map",
+        "probes",
+        "output"
+      ],
+      "outputs": [
+        "result.json"
+      ]
+    },
+    {
+      "id": "measure_lane_pole_clearance",
+      "stages": [
+        "information",
+        "structure",
+        "static_review",
+        "dynamic_review"
+      ],
+      "description": "Measure native pole clearance along driving lanes. On observed AV2 tracks, select pole, traffic sign or traffic light components to probe inside the original vehicles.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.measure_lane_pole_clearance",
+        "environment": "map"
+      },
+      "inputs": [
+        "loaded native map",
+        "vehicle half-width and heights for lane scans",
+        "optional observed-traffic manifest with registered AV2 sensor logs"
+      ],
+      "outputs": [
+        "native components and collision points by lane or original log, vehicle and timestamp, with the measured world"
+      ]
+    },
+    {
+      "id": "measure_native_curb_edge",
+      "stages": [
+        "information",
+        "structure",
+        "compile",
+        "static_review",
+        "dynamic_review"
+      ],
+      "description": "Measure the actual curb position, signed heights and street-facing surfaces across a source-registered section in the loaded city.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.measure_native_curb_edge",
+        "environment": "map"
+      },
+      "inputs": [
+        "map URI and observed sections or repair_outlines in map ENU",
+        "optional AV2 source_bands or observed_pavement footprint",
+        "CARLA RPC port"
+      ],
+      "outputs": [
+        "first surface per lateral offset, signed adjoining bank heights and horizontal returns on steep transitions",
+        "source and native curb rise at matching bands, including missing returns",
+        "inside and outside support along the exterior and holes of an installed repair"
+      ]
+    },
+    {
+      "id": "measure_retained_signal_stops",
+      "stages": [
+        "structure",
+        "compile",
+        "static_review",
+        "dynamic_review"
+      ],
+      "description": "Read the loaded CARLA stop lanes and positions for source-selected signal IDs. Compare them across a repair that retains the original traffic controls.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.measure_retained_signal_stops",
+        "environment": "map"
+      },
+      "inputs": [
+        "map",
+        "port",
+        "signal-ids or reference",
+        "output"
+      ],
+      "outputs": [
+        "Signal IDs, stop lanes, stations, positions and changes from the reference"
+      ]
+    },
+    {
+      "id": "measure_surveyed_pavement",
+      "stages": [
+        "information",
+        "structure",
+        "static_review",
+        "dynamic_review"
+      ],
+      "description": "Measure signed differences across a registered pavement boundary, using separate ground returns on each side.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.measure_surveyed_pavement",
+        "environment": "map"
+      },
+      "inputs": [
+        "map-local section coordinates, normal and two signed probe offsets",
+        "one or more ground XYZ tiles from the same registered survey"
+      ],
+      "outputs": [
+        "support on each side, signed height differences at the boundary and probe positions, source slopes and fit uncertainty"
+      ]
+    },
+    {
+      "id": "probe_junction_wheelbands",
+      "stages": [
+        "structure",
+        "compile",
+        "static_review",
+        "dynamic_review"
+      ],
+      "description": "Measure the two sides of a suspected step on a registered driving lane in CARLA and trace displaced collision edges.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.probe_junction_wheelbands",
+        "environment": "map"
+      },
+      "inputs": [
+        "current surface geometry audit, active source-to-road intervals and loaded native map",
+        "optional route station intervals"
+      ],
+      "outputs": [
+        "wheelband profiles with lateral offsets, source lanes, original positions, native supports and measured heights"
+      ]
+    },
+    {
+      "id": "probe_observed_vehicle_space",
+      "stages": [
+        "information",
+        "structure",
+        "static_review",
+        "dynamic_review"
+      ],
+      "description": "Probe the interior of a moving AV2 vehicle on the current map, including off-lane service areas and covered passages.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.probe_observed_vehicle_space",
+        "environment": "map"
+      },
+      "inputs": [
+        "original AV2 sensor log, camera registration and observed track UUID",
+        "loaded map and optional source timestamp interval"
+      ],
+      "outputs": [
+        "original oriented boxes and both-direction native surface returns for each observed frame"
+      ]
+    },
+    {
+      "id": "register_surface_junction_lanes",
+      "stages": [
+        "information",
+        "structure",
+        "compile",
+        "static_review"
+      ],
+      "description": "Register source passenger turns from the current OpenDRIVE when native road components combine several lanes.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.register_surface_junction_lanes",
+        "environment": "map"
+      },
+      "inputs": [
+        "fused scene, current OpenDRIVE and source-to-road intervals",
+        "current construction conditions"
+      ],
+      "outputs": [
+        "surface conditions with registered turn lanes"
+      ]
+    },
+    {
+      "id": "restore_saved_pavement_faces",
+      "stages": [
+        "structure",
+        "compile",
+        "static_review"
+      ],
+      "description": "Restore confirmed native pavement triangles omitted from the audit mesh by the shading-normal filter.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.restore_saved_pavement_faces",
+        "environment": "map"
+      },
+      "inputs": [
+        "native section index and original LOD vertex/index/normal files",
+        "prepared audit roads",
+        "registered faces and same-position native road returns"
+      ],
+      "outputs": [
+        "road.json for the existing surface audit",
+        "restored_faces.json with the actual saved faces and original evidence"
+      ]
+    },
+    {
+      "id": "review_source_lane_separators",
+      "stages": [
+        "information",
+        "appearance",
+        "compile",
+        "static_review",
+        "dynamic_review"
+      ],
+      "description": "Locate roadside posts starting from AV2 annotations and compare the same shutter in CARLA using the original image, native RGB and native optical depth.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.review_source_lane_separators",
+        "environment": "map"
+      },
+      "inputs": [
+        "registered AV2 log with its pose and annotation files",
+        "paired native camera directory with RGB and optical depth",
+        "optional source track UUIDs"
+      ],
+      "outputs": [
+        "paired image crops and optical-depth samples linked to the source track, source shutter and native frame"
+      ]
+    },
+    {
+      "id": "trace_signal_approach",
+      "stages": [
+        "information",
+        "structure",
+        "static_review",
+        "dynamic_review"
+      ],
+      "description": "Read the directed OpenDRIVE links between source-selected upstream lanes and the retained signal. Recover an intervening junction movement from its two source lane IDs and permitted vehicle class.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.trace_signal_approach",
+        "environment": "map"
+      },
+      "inputs": [
+        "xodr",
+        "mapping",
+        "selection",
+        "output"
+      ],
+      "outputs": [
+        "Ordered road/lane IDs, source movement evidence and unresolved or ambiguous legs"
+      ]
+    },
+    {
+      "id": "group_opposing_pavement_steps",
+      "stages": [
+        "information",
+        "structure",
+        "static_review"
+      ],
+      "description": "Group existing road-step measurements along the original axis of undivided OSM streets.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.group_opposing_pavement_steps",
+        "environment": "map"
+      },
+      "inputs": [
+        "geometry, OSM scene"
+      ],
+      "outputs": [
+        "opposing road step groups"
+      ]
+    },
+    {
+      "id": "check_surface_window_repair",
+      "stages": [
+        "information",
+        "structure",
+        "static_review"
+      ],
+      "description": "Project a candidate surface into the original pixels of a source-confirmed road opening.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.check_surface_window_repair",
+        "environment": "map"
+      },
+      "inputs": [
+        "recorded view, geometry, road meshes"
+      ],
+      "outputs": [
+        "pixel coverage"
+      ]
+    },
+    {
+      "id": "compare_visible_surfaces",
+      "stages": [
+        "information",
+        "structure",
+        "static_review"
+      ],
+      "description": "Measure static AV2 LiDAR and saved CARLA depth at the same calibrated image pixels.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.compare_visible_surfaces",
+        "environment": "map"
+      },
+      "inputs": [
+        "calibrated capture, AV2 log"
+      ],
+      "outputs": [
+        "registered depth comparison"
+      ]
+    },
+    {
+      "id": "inspect_physical_dependencies",
+      "stages": [
+        "information",
+        "structure",
+        "static_review"
+      ],
+      "description": "Inspect explicit physical-parent and native-source interval dependencies.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.inspect_physical_dependencies",
+        "environment": "map"
+      },
+      "inputs": [
+        "scene and native source intervals"
+      ],
+      "outputs": [
+        "physical dependencies"
+      ]
+    },
+    {
+      "id": "review_source_branches",
+      "stages": [
+        "information",
+        "structure",
+        "static_review"
+      ],
+      "description": "Review coarse source branches even when another successor survives fusion.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.review_source_branches",
+        "environment": "map"
+      },
+      "inputs": [
+        "scene, reviewed ports"
+      ],
+      "outputs": [
+        "source branch continuity"
+      ]
+    },
+    {
+      "id": "locate_roadside_av2_coverage",
+      "stages": [
+        "information",
+        "structure",
+        "static_review"
+      ],
+      "description": "Locate nominal OSM curb sections in the original registered AV2 road footprints.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.locate_roadside_av2_coverage",
+        "environment": "map"
+      },
+      "inputs": [
+        "roadside sections, AV2 footprints"
+      ],
+      "outputs": [
+        "registered curb coverage"
+      ]
+    },
+    {
+      "id": "roadside_view_coverage",
+      "stages": [
+        "information",
+        "structure",
+        "static_review"
+      ],
+      "description": "Locate measured roadside banks in co-timed driver RGB, semantic and optical-depth images.",
+      "entrypoint": {
+        "kind": "module",
+        "target": "scripts.scene.roadside_view_coverage",
+        "environment": "map"
+      },
+      "inputs": [
+        "roadside sections, driver views"
+      ],
+      "outputs": [
+        "roadside visibility report"
       ]
     }
   ]

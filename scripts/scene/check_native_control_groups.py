@@ -104,7 +104,8 @@ def main():
                   expected_signals=len(expected_ids), actual_signals=len(lights), groups=groups,
                   hold_frames_per_state=a.hold_frames, fixed_delta_seconds=.05,
                   freeze_restoration=restoration, errors=errors, passed=not errors,
-                  scope='Current-map identity and source group/approach binding; three requested states held across actual synchronous frames with every group member frozen. Prior states/global freezing/world settings restored. Visible emission and vehicle behavior require separate checks.')
+                  scope='Three signal states held across all group members with map and approach checks. Restore the prior '
+                        'signal and world settings. Verify emission and vehicle behavior separately.')
     a.output.parent.mkdir(parents=True, exist_ok=True)
     a.output.write_text(json.dumps(report, indent=2)+'\n')
     print(json.dumps({k:v for k,v in report.items() if k != 'groups'}, indent=2))

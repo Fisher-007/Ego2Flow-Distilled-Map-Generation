@@ -1,4 +1,4 @@
-"""Apply selected inferred-corridor ownership to existing AV2 paths."""
+"""Match inferred corridors to AV2 paths."""
 import argparse,json
 from collections import deque
 from copy import deepcopy
@@ -17,8 +17,6 @@ def observed_source_ids(scene):
         original=originals[lane['source_conflict_parent_lane_id']]
         points=section(original['centerline'],*lane['source_conflict_parent_interval_m'])
         actual=np.asarray(lane['centerline'])
-        # Uncut observations retain their original sampling instead of adding
-        # section endpoints; compare the original array in that case as well.
         candidates=[points,np.asarray(original['centerline'])]
         unchanged=any(p.shape==actual.shape and np.allclose(p,actual,atol=1e-8,rtol=0)for p in candidates)
         if unchanged and lane['allowed_classes']==original['allowed_classes']:result.add(lane['id'])
@@ -140,7 +138,8 @@ def realize(scene,conditions,evidence):
         observed_lane_count=sum(l['id']in observed for l in kept),
         geometry_changes=0,permission_changes=0,added_physical_connections=0,
         source_component_count=len(records),
-        interpretation='Physical inferred duplicates and source-proven wrong attachments are represented by existing observed paths. Original coarse and inferred observations remain here; a corrected receiver is not a newly asserted traffic prohibition.')
+        interpretation='Duplicate paths and incorrect connections mapped to observed paths. Original observations and '
+                       'traffic permissions remain intact.')
     out['fusion_map'].setdefault('observed_source_interval_aliases',[]).extend(alias_observations)
     out['fusion_map'].setdefault('source_component_ownership_reviews',[]).append(report)
     return out,report

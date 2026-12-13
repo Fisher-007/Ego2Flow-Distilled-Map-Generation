@@ -66,7 +66,7 @@ def main():
         return dict(joins=rows,xy_max=max(x['xy_m']for x in rows),z_max=max(x['z_m']for x in rows),xy_p95=float(np.percentile([x['xy_m']for x in rows],95)),z_p95=float(np.percentile([x['z_m']for x in rows],95)),joins_above_30cm_z=sum(x['z_m']>.3 for x in rows))
     report=dict(before=measure({}),after=measure(selected),selection=[dict(canonical=k,selected=v,observed_source_path=geometry[v].get('source_geometry_selection',{}).get('observed_source_path',[]))for k,v in selected.items()if k!=v],
         alternatives=len(choices),rejected_alternatives=rejected,solver=dict(success=bool(fit.success),message=fit.message,gap=float(fit.mip_gap),objective=float(fit.fun)),
-        scope='Complete Agent-reviewed original source paths selected with unchanged canonical IDs, successor topology, camera/actor registrations and outer city extent. No lane vertices are warped or averaged.')
+        scope='Selected source paths with original coordinates, identifiers, topology, registration, and city extent.')
     s['source_geometry_owner_original_lanes']=list(lanes.values())
     s['lanes']=[geometry[selected.get(k,k)]for k in lanes];s.pop('av2_context',None);s.pop('fusion_map',None)
     s['source_geometry_owner_review']=dict(conditions=condition,review=report)

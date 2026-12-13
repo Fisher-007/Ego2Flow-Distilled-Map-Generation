@@ -1,8 +1,4 @@
-"""Fit selected inferred-road elevations with fixed source and outer contacts.
-
-OSQP solves shared endpoint heights and interior profiles under grade bounds;
-the compiled profile is measured after fitting.
-"""
+"""Fit selected inferred-road elevations with fixed source and outer contacts."""
 import argparse, json
 from copy import deepcopy
 from collections import defaultdict
@@ -88,7 +84,6 @@ def repair(scene, condition):
     P=diags(weight,format='csc')+condition['slope_smoothing_weight']*(S.T@S)
     low=prior-condition['maximum_height_change_m'];high=prior+condition['maximum_height_change_m']
     for i,values in fixed.items():low[i]=high[i]=float(np.mean(values))
-    # Couple selected directional profiles through source cross-section height constraints.
     cross=condition.get('cross_section_height_relations',[])
     cr=[];cc=[];cv=[];cl=[];cu=[]
     for row,relation in enumerate(cross):

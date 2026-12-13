@@ -14,7 +14,6 @@ from shapely.strtree import STRtree
 
 
 def is_boundary_seam(lane):
-    """A seam keeps its graph identity when its geometry source changes."""
     return lane["id"].startswith("seam:")
 
 
@@ -33,19 +32,12 @@ def tangent(points, at_end):
 
 
 def seam_geometry(a, b, direction_a, direction_b):
-    """Interpolate only the unknown gap, preserving both source endpoints/headings."""
     length = np.linalg.norm(b[:2]-a[:2])
     curve = CubicHermiteSpline([0, length], np.array([a, b]), np.array([direction_a, direction_b]))
     return curve(np.linspace(0, length, max(3, int(np.ceil(length/.5))+1))).tolist()
 
 
 def extend_height_transition(outside, fine_lane, incoming, distance):
-    """Spread a coarse-height correction along its retained, unmeasured road.
-
-    The fine endpoint and its local grade define the near-boundary height.
-    A cubic fade returns to the original coarse heights before the opposite
-    endpoint. Neither the source layers nor the coarse XY/topology are edited.
-    """
     original = np.asarray(outside["centerline"], dtype=float)
     stations = np.r_[0., np.cumsum(np.linalg.norm(np.diff(original[:, :2], axis=0), axis=1))]
     length = stations[-1]
@@ -57,7 +49,6 @@ def extend_height_transition(outside, fine_lane, incoming, distance):
     projected_distance = float((endpoint[:2]-fine_point[:2]) @ forward[:2])
     target_z = float(fine_point[2] + projected_distance*forward[2])
     delta = target_z-endpoint[2]
-    # Include the exact fade boundary while retaining every original station.
     stations = np.unique(np.r_[stations, length-distance if incoming else distance])
     points = np.array([station_xyz(original, s) for s in stations])
     u = np.clip((length-stations if incoming else stations)/distance, 0., 1.)
@@ -69,7 +60,7 @@ def extend_height_transition(outside, fine_lane, incoming, distance):
               "max_coarse_grade": float(np.max(np.abs(differences[:, 2])/np.linalg.norm(differences[:, :2], axis=1))),
               "opposite_endpoint_unchanged": bool(np.array_equal(points[0 if incoming else -1], original[0 if incoming else -1])),
               "source": "Fine endpoint height and tangent extrapolated to the coarse cut; cubic fade along retained coarse lane.",
-              "scope": "Generated boundary alignment, not measured coarse-road elevation; source XYZ is unchanged."}
+              "scope": "Estimated boundary elevations for alignment with the source geometry."}
     outside["height_transition"] = report
     return report
 
@@ -81,7 +72,6 @@ def _line_parts(geometry):
 
 
 def _retain_source_intervals(intervals, retained, length, lane_id):
-    """Union reviewed source stations with the ordinary ownership cuts."""
     requested = []
     for bounds in retained:
         if len(bounds) != 2:
@@ -100,12 +90,6 @@ def _retain_source_intervals(intervals, retained, length, lane_id):
 
 
 def connect_retained_coarse(originals, parts_by_source):
-    """Keep a source maneuver when SUMO encodes it with zero-length geometry.
-
-    Removing a geometric point must not disconnect its predecessor and successor.
-    Contract only zero-length source connectors with coincident external ports
-    and unchanged vehicle permissions; retain the traversed identities as evidence.
-    """
     zero={key for key,lane in originals.items() if lane.get('internal') and
           LineString(np.asarray(lane['centerline'])[:,:2]).length < .01}
     contracted=[];unresolved=[]
@@ -139,11 +123,6 @@ def connect_retained_coarse(originals, parts_by_source):
 
 
 def _boundary_candidates(fine_lane, incoming, originals, original_predecessors, parts_by_source, options, spatial_index=None):
-    """Match at the known endpoint, then follow the original coarse turn graph.
-
-    A crop can cut several turns of one coarse junction. Nearest cut-point
-    matching would silently lose those branches or join parallel lanes.
-    """
     p = np.asarray(fine_lane["centerline"][0 if incoming else -1])
     forward = tangent(fine_lane["centerline"], not incoming)
     ranked = []
@@ -182,7 +161,6 @@ def _boundary_candidates(fine_lane, incoming, originals, original_predecessors, 
     ranked_by_id = {ident: (score, station) for score, ident, station in ranked}
     _, anchor, station = min(ranked)
     nearest = anchor
-    # Use the external approach tangent to distinguish sibling junction movements.
     if originals[anchor]["internal"]:
         pending, seen, external = [anchor], set(), []
         while pending:
@@ -200,7 +178,6 @@ def _boundary_candidates(fine_lane, incoming, originals, original_predecessors, 
         if external:
             _, anchor, station = min(external)
         elif not fine_lane.get("is_intersection"):
-            # Match short internal connectors through their aligned external roads.
             ordinary = [(score, ident, s) for score, ident, s in ranked
                         if not originals[ident]["internal"]]
             if ordinary:
@@ -208,7 +185,6 @@ def _boundary_candidates(fine_lane, incoming, originals, original_predecessors, 
     anchor_info = {"nearest_lane_id": nearest, "selected_lane_id": anchor,
                    "method": (("aligned_external_departure" if incoming else "aligned_external_approach")
                               if anchor != nearest else "local_endpoint_match")}
-    # Carry the intersection of permissions along each candidate source path.
     serial = count()
     pending = [(0., next(serial), anchor, station, [], fine_permissions)]
     visited, found = set(), {}
@@ -229,7 +205,7 @@ def _boundary_candidates(fine_lane, incoming, originals, original_predecessors, 
         if outside:
             part = outside[-1] if incoming else outside[0]
             if part["id"] in omitted:
-                continue  # Excluded branches are not seam targets.
+                continue
             distance = travelled + abs(part["source_interval_m"][1 if incoming else 0]-s)
             if distance <= options["max_seam_distance_m"] and part["id"] not in found:
                 found[part["id"]] = (part, path+[ident])
@@ -262,7 +238,6 @@ def fuse_scene(scene, config):
     ownership_index=STRtree(ownership_lines)
 
     def observed_parallel_road(lane, line, motor):
-        """Test source-road alignment within the AV2 ownership envelope."""
         length=line.length
         if length<.01:return False
         for station in np.linspace(0,length,max(2,int(length/4)+1)):
@@ -286,7 +261,6 @@ def fuse_scene(scene, config):
         return False
     coarse_overrides = options.get("coarse_lane_overrides", {})
     fine = []
-    # AV2's VEHICLE type does not itself encode OSM access restrictions.
     default_classes = ["passenger", "bus", "bicycle", "delivery", "taxi", "truck", "emergency"]
     permissions = options.get("permission_overrides", {})
     for source in source_lanes:
@@ -312,10 +286,8 @@ def fuse_scene(scene, config):
     for lane in scene["coarse_map"]["lanes"]:
         points = np.asarray(lane["centerline"])
         line = LineString(points[:, :2])
-        # Retain a mapped bicycle-only path where no AV2 bicycle footprint owns it.
         motor = set(lane["allowed_classes"]) & {"passenger", "bus", "delivery", "truck", "taxi"}
         mask = ownership if motor else bicycle_ownership if "bicycle" in lane["allowed_classes"] else None
-        # Check road overlap inside the transition envelope to distinguish adjacent paths.
         if mask is not None and evidence_margin is not None:
             support = motor_evidence if motor else bike_evidence
             supported=line.intersects(support)
@@ -422,7 +394,6 @@ def fuse_scene(scene, config):
                 if height_report:
                     matches[-1]["coarse_height_transition"] = height_report
 
-    # Retain the complete source network for access restoration.
     omitted_ids = set(options.get("omit_auxiliary_lane_ids", []))
     omitted = [l for l in coarse if l["id"] in omitted_ids]
     for lane in omitted:
@@ -460,6 +431,10 @@ def fuse_scene(scene, config):
         if any(override.get("retain_source_intervals_m") for override in coarse_overrides.values()):
             scene["fusion_map"]["assumptions"].append(
                 "Explicit retained source station intervals are unioned with ordinary cuts; merged parts use original coarse XYZ, widths and permissions. Part IDs may change when intervals merge.")
+    from .bridge_decks import resolve_bridge_decks
+    from .source_corridors import assess_corridors
+    resolve_bridge_decks(scene)
+    assess_corridors(scene, config)
     scene["purpose"] = "AV2 fine lanes fused with outside OSM coarse lanes"
     return scene
 

@@ -1,4 +1,4 @@
-"""Import source-selected display meshes into existing native lamp components."""
+"""Import signal display meshes into native light components."""
 import json,math
 from pathlib import Path
 
@@ -36,7 +36,6 @@ def install_display_meshes(unreal, settings, components):
         if error>.1:raise ValueError('Source display FBX bounds error >1mm: '+entry['name'])
         name=mappings[entry['name']];component=components[name]
         emission=component.get_material(1)if entry['name']!='SignalHousing'else black
-        # Native Blueprint changes lamp slot1; all other slots remain source material.
         selected[name]=(mesh,emission,entry)
         records.append(dict(component=name,mesh=mesh.get_path_name(),bounds_error_cm=error,
                             source_bounds_m=entry['local_bounds_m']))
@@ -48,7 +47,6 @@ def install_display_meshes(unreal, settings, components):
         mesh,emission,entry=selected[name];c=components[name];c.set_static_mesh(mesh)
         c.set_world_location_and_rotation(unreal.Vector(0,0,0),unreal.Rotator(),False,True)
         c.set_world_scale3d(unreal.Vector(1,1,1))
-        # FBX removes unused slots (housing has Black/Housing, no Lamp slot).
         named={'SignalBlack':black,'SignalLamp':emission,'SignalHousing':housing}
         slot_names=[str(s.material_slot_name) for s in mesh.get_editor_property('static_materials')]
         if entry['name']!='SignalHousing' and slot_names.index('SignalLamp')!=1:
@@ -66,8 +64,6 @@ def install_display_meshes(unreal, settings, components):
         c=components[state+'Light'];actual=emitter_position(c)
         extra={}
         if isinstance(pos,list):
-            # One native event controls the whole face mesh. Its bounds center
-            # lies between apertures and is not a measured individual lamp.
             entry=selected[state+'Light'][2]
             low,high=entry['local_bounds_m']
             target=[(low[i]+high[i])*.5 for i in range(3)]
@@ -77,10 +73,15 @@ def install_display_meshes(unreal, settings, components):
             target=manifest['geometry']['lens_centers_local_m'][int(pos)-1]
         desired=[target[0]*100,-target[1]*100,target[2]*100]
         error=math.sqrt(sum((a-b)**2 for a,b in zip(actual,desired)))/100
+        tolerance = (float(settings.get('composite_bounds_center_tolerance_m', .002))
+                     if isinstance(pos, list) else .002)
         center_checks.append(dict(state=state,position=pos,expected_local_m=target,
+            tolerance_m=tolerance,
+            tolerance_reason=(settings.get('composite_bounds_center_tolerance_reason')
+                              if isinstance(pos, list) else None),
             actual_local_m=[actual[0]/100,-actual[1]/100,actual[2]/100],bounds_center_error_m=error,**extra))
-    if max(r['bounds_center_error_m']for r in center_checks)>.002:
+    if any(r['bounds_center_error_m'] > r['tolerance_m'] for r in center_checks):
         raise RuntimeError('Source display native centers changed: '+str(center_checks))
     return dict(meshes=records,centers=center_checks,source_manifest=settings['display_mesh_manifest'],
         state_scope=manifest['state_scope'],native_controller_logic_changed=False,
-        scope='Finite state-driven glyph geometry; source flashing/yield and unseen face roles are not established.')
+        scope='Signal glyphs by state. Flashing behavior, yielding, and unseen faces require additional observations.')

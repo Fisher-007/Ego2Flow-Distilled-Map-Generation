@@ -1,4 +1,4 @@
-"""Refresh a completed XY terrain carve only where road ownership changed."""
+"""Update terrain cuts along changed road boundaries."""
 import argparse
 import json
 from pathlib import Path
@@ -44,8 +44,6 @@ def main():
     previous = shapely.from_wkt(a.carved.with_name('road_footprint.wkt').read_text())
     added, removed = footprint.difference(previous), previous.difference(footprint)
     changed = added.union(removed)
-    # The millimetre collar creates a common retained/source DEM boundary.
-    # It affects only which original DEM triangles are reused, not road XY.
     region = changed.buffer(.001)
     print(json.dumps(dict(added_road_area_m2=added.area,
                           removed_road_area_m2=removed.area,
@@ -83,7 +81,6 @@ def main():
     parts = shapely.make_valid(parts, method='structure', keep_collapsed=False)
     positive = shapely.area(parts) > 1e-12
     parts, ids = parts[positive], ids[positive]
-    # Use tiled subtraction and retain canonical DEM parents for height interpolation.
     print('Subtracting current roads from local canonical DEM parts', len(parts), flush=True)
     source_cut = carve_terrain(parts, footprint)
     retained = ~source_cut['affected']
@@ -92,7 +89,6 @@ def main():
     restored = lifted_triangles(restored_parts, restored_parents, canonical)
     desired_area = float(shapely.area(restored_parts).sum())
     actual_area = float(shapely.area(shapely.polygons(restored[:, :, :2])).sum())
-    # Compute road overlap from each triangle's area minus its retained remnant.
     print('Checking restored DEM against local road partitions', len(restored), flush=True)
     restored_polys = shapely.polygons(restored[:, :, :2])
     road_cut = carve_terrain(restored_polys, footprint)

@@ -1,5 +1,4 @@
-"""Install assets from compiled revision conditions on retained map geometry.
-"""
+"""Install assets from compiled revision conditions on retained map geometry."""
 import argparse,json,math,os,shutil,subprocess
 from pathlib import Path
 
@@ -62,7 +61,7 @@ def controls(config):
 
 def appearance(config):
  import unreal
- from scripts.assets.surface_materials import configure_ground
+ from scripts.assets.surface_materials import configure_ground,road_families
  from scripts.build.apply_ground_material_patches import geometry
  c=read(config);out=Path(c['output']);level,lib=unreal.EditorLevelLibrary,unreal.EditorAssetLibrary;target=c['map'];package=target.rsplit('/Maps/',1)[0]
  if not level.load_level(target):raise RuntimeError('Cannot open revision map')
@@ -74,7 +73,8 @@ def appearance(config):
  if not ground:raise RuntimeError('Recorded terrain components not found')
  before={x.get_path_name():geometry(x) for x in ground}
  def tex(key):return specs[key].get('unreal_texture',specs[key].get('native_texture',folder+'/'+key+'_basecolor.'+key+'_basecolor'))
- mask=configure_ground(unreal,ground[0],package,Path(c['ground']['root']),grass_texture=tex('dormant_grass'),grass_gain=specs['dormant_grass'].get('native_basecolor_gain',1.),grass_period_m=specs['dormant_grass']['period_m'],concrete_texture=tex('sidewalk_concrete'),concrete_period_m=specs['sidewalk_concrete']['period_m'],concrete_gain=specs['sidewalk_concrete'].get('native_basecolor_gain',1.),asphalt_texture=tex('asphalt'),asphalt_period_m=specs['asphalt']['period_m'],asphalt_gain=specs['asphalt'].get('native_basecolor_gain',1.),asphalt_desaturate=False);mat=ground[0].get_material(0);ground_rows=[]
+ road,_=road_families(specs)
+ mask=configure_ground(unreal,ground[0],package,Path(c['ground']['root']),grass_texture=tex('dormant_grass'),grass_gain=specs['dormant_grass'].get('native_basecolor_gain',1.),grass_period_m=specs['dormant_grass']['period_m'],concrete_texture=tex('sidewalk_concrete'),concrete_period_m=specs['sidewalk_concrete']['period_m'],concrete_gain=specs['sidewalk_concrete'].get('native_basecolor_gain',1.),asphalt_texture=tex(road),asphalt_period_m=specs[road]['period_m'],asphalt_gain=specs[road].get('native_basecolor_gain',1.),asphalt_desaturate=False);mat=ground[0].get_material(0);ground_rows=[]
  for comp in ground:
   comp.set_material(0,mat)
   if geometry(comp)!=before[comp.get_path_name()]:raise RuntimeError('Terrain appearance changed geometry')
@@ -115,7 +115,7 @@ def verify(config):
   if state!=row['state']:errors.append(dict(actor=row['actor'],expected=row['state'],actual=state))
   else:found+=1
  content=Path(os.environ['CARLA_ROOT'])/'Unreal/CarlaUE4/Content';package=content/target[len('/Game/'):];nav=package.parent/'OpenDrive'/(package.name+'.xodr');same=nav.read_bytes()==Path(c['navigation']).read_bytes()
- report=dict(map=target,errors=errors,affected_parts=len(parts),matching_parts=found,control_count=len(actual),navigation_byte_identical=same,passed=not errors and same,scope='Fresh process saved-installation compatibility checks only. Independent static quality review remains pending.');dump(out/'reopen.json',report)
+ report=dict(map=target,errors=errors,affected_parts=len(parts),matching_parts=found,control_count=len(actual),navigation_byte_identical=same,passed=not errors and same,scope='Installation compatibility after reload. Static review follows.');dump(out/'reopen.json',report)
  if not report['passed']:raise RuntimeError('Saved revision installation differs from its receipts')
 
 def main():

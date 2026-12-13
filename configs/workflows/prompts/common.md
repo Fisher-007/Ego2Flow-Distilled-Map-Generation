@@ -35,10 +35,10 @@ to route-following checks. Use dynamic_policy and the framework's policy interfa
 model adapter requires user input. Model and adapter settings remain those supplied
 in the run configuration. Post-construction paired evaluation uses test_map.py.
 
-The run tool launches tracked asynchronous jobs. Use poll to await a finite job;
-the runner waits locally until completion and then returns its exit status and logs.
-Set timeout_seconds for a timed inspection or wait_for_completion=false for an
-intermediate snapshot. Service jobs return snapshots while they remain running.
+The run tool waits locally for a finite job and returns its exit status and logs.
+Set timeout_seconds to inspect progress at a checkpoint. To do independent work
+while a job runs, set wait_for_completion=false and use poll when its result is
+needed. Service jobs return immediately.
 Reuse existing jobs after a restart. Use the configured resource slots, executable
 paths, private CARLA project, and runtime directories. Launch CARLA with
 service=true and use that slot for its measurements. Run GPU-heavy generation and

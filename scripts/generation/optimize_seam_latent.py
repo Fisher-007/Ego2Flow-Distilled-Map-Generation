@@ -34,7 +34,6 @@ PARAMETERS = {"steps": 100, "learning_rate": .005, "endpoint_weight": 1.,
 
 
 def inspect_unprojected(sample, prepared, buildings, tangents):
-    """Use the existing relation convention and eligibility, without projection."""
     result = measure(sample, prepared)
     points = np.asarray(result["centerline_xy_enu_m"])
     directions = np.stack([points[1] - points[0], points[-1] - points[-2]])
@@ -69,7 +68,6 @@ def continuous_geometry(model, data, agents, lanes):
                                cfg.lane_latents_mean, cfg.lane_latents_std)
     decoded = model.autoencoder.model.decoder(a, l, *get_edge_indices(data))
     points = decoded[3]
-    # Use functional affine transforms to retain gradients through lane unnormalization.
     return torch.stack([
         ((points[..., 0].clamp(-1000, 1000) + 1) / 2) * (cfg.max_lane_x - cfg.min_lane_x) + cfg.min_lane_x,
         ((points[..., 1].clamp(-1000, 1000) + 1) / 2) * (cfg.max_lane_y - cfg.min_lane_y) + cfg.min_lane_y,

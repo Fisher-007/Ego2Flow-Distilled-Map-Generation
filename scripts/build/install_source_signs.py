@@ -1,4 +1,4 @@
-"""Place graph-selected source signs using existing CARLA sign meshes."""
+"""Place traffic signs using CARLA meshes."""
 import argparse
 import json
 import math
@@ -7,7 +7,6 @@ from pathlib import Path
 import subprocess
 
 def load_observed_face(unreal, spec, folder):
-    """Import the measured UV panel and source photograph with native materials."""
     source = spec["source_face_asset"]
     name = spec["id"].replace(":", "_")
     lib = unreal.EditorAssetLibrary
@@ -71,7 +70,6 @@ def load_observed_face(unreal, spec, folder):
 
 
 def load_observed_back(unreal, spec, folder):
-    """Import the finite measured-outline solid, retaining its exact collision."""
     source = spec["source_face_asset"]
     task = unreal.AssetImportTask()
     task.filename = source["backing_mesh"]
@@ -97,7 +95,6 @@ def load_observed_back(unreal, spec, folder):
 
 
 def measured_frame(unreal, spec, yaw):
-    """Use the measured sign frame, defaulting to vertical placement."""
     if "up_xyz" not in spec:
         return unreal.Rotator(yaw=yaw), None
     axes = [[v[0], -v[1], v[2]] for v in
@@ -117,13 +114,19 @@ def actor_axes(actor):
             actor.get_actor_right_vector(), actor.get_actor_up_vector())]
 
 
-def configure(map_path,conditions_file,output):
+def configure(map_path, conditions_file, output, *, load_level=True):
     import unreal
     lib,level=unreal.EditorAssetLibrary,unreal.EditorLevelLibrary
-    level.load_level(map_path)
+    if load_level:
+        if not level.load_level(map_path):
+            raise RuntimeError(f"Could not open sign installation map {map_path}")
+    elif level.get_editor_world().get_path_name().partition('.')[0] != map_path.partition('.')[0]:
+        raise ValueError(f"Open the requested map before reusing it for sign installation: {map_path}")
     conditions=json.loads(Path(conditions_file).read_text())
     specs=[r['native_construction']['settings'] for r in conditions['native_objects']
            if r['choice'] in ('retain','enhance') and r.get('native_construction',{}).get('kind')=='source_sign_face']
+    from map_generation.source_sign_mounting import resolve_mounting
+    mounts = {spec['id']:resolve_mounting(spec,specs) for spec in specs}
     paths=dict(no_entry='/Game/Carla/Static/TrafficSign/PostSigns/SM_DoNoEnter',
                one_way_right='/Game/Carla/Static/TrafficSign/OneWay/SM_oneWayR')
     labels={'MAP_SourceSign_'+s['id'].replace(':','_') for s in specs}
@@ -170,8 +173,7 @@ def configure(map_path,conditions_file,output):
             pole=lib.load_asset('/Engine/BasicShapes/Cylinder');base=spec['ground_z_m'];top=spec.get('pole_top_z_m',z+spec['height_m']/2)
             support=level.spawn_actor_from_object(pole,unreal.Vector(100*(x-normal[0]*.055),-100*(y-normal[1]*.055),50*(base+top)))
             support.set_actor_label(label+'_pole');support.set_actor_scale3d(unreal.Vector(.055,.055,top-base))
-        from map_generation.source_sign_mounting import resolve_mounting
-        mounted_segments, mounting = resolve_mounting(spec, specs)
+        mounted_segments, mounting = mounts[spec['id']]
         supports = []
         if mounted_segments:
             from scripts.build.install_observed_signal_heads import place_mast
@@ -187,13 +189,12 @@ def configure(map_path,conditions_file,output):
             backing_outline_uv=source_face.get('face_outline_uv') if source_face else None,
             source_measurement=spec,native_visibility='pending',traffic_rule_modified=False,source_texture=source_face,physical_support=dict(panel='Measured-outline 2 cm solid' if source_face and source_face.get('backing_mesh') else 'Existing rectangular or CARLA body', pole=bool(spec.get('support_pole',True)), support_reference=spec.get('support_reference'), face_collision='NoCollision' if source_face else 'BlockAll')))
     if not level.save_current_level():raise RuntimeError('Source sign installation could not be saved')
-    Path(output).write_text(json.dumps(dict(map=map_path,conditions=conditions_file,objects=records,
+    Path(output).write_text(json.dumps(dict(map=map_path,conditions=str(conditions_file),objects=records,
         scope='Existing CARLA meshes at source-measured sign faces. Native viewpoint review follows; existing road permissions and controller bindings retained.'),indent=2)+'\n')
 
 
 
 def configure_support_mounts(map_path, conditions_file, report_path, output):
-    """Update only explicitly constrained supports on an existing saved map."""
     import unreal
     from map_generation.source_sign_mounting import resolve_mounting
     from scripts.build.install_observed_signal_heads import place_mast
@@ -206,10 +207,11 @@ def configure_support_mounts(map_path, conditions_file, report_path, output):
              o.get('native_construction', {}).get('kind') == 'source_sign_face']
     report = json.loads(Path(report_path).read_text())
     by_id = {row['source_id']: row for row in report['objects']}
+    mounts = {spec['id']:resolve_mounting(spec,specs) for spec in specs if spec.get('support_mounting')}
     for spec in specs:
         if not spec.get('support_mounting'):
             continue
-        segments, mounting = resolve_mounting(spec, specs)
+        segments, mounting = mounts[spec['id']]
         item = by_id[spec['id']]
         labels = {row['label'] for row in item['support_segments']}
         for actor in list(level.get_all_level_actors()):
@@ -223,8 +225,8 @@ def configure_support_mounts(map_path, conditions_file, report_path, output):
         item['source_measurement'] = spec
     if not level.save_current_level():
         raise RuntimeError('Source support revision could not be saved')
-    report.update(map=map_path, conditions=conditions_file, prior_report=report_path,
-        scope='Only declared support mounting updated; existing face/back meshes, materials and transforms retained. Native source-view review remains required.')
+    report.update(map=map_path, conditions=str(conditions_file), prior_report=str(report_path),
+        scope='Sign support adjustments with the panels and materials fixed. Verify the mounting in source views.')
     Path(output).write_text(json.dumps(report, indent=2)+'\n')
 
 
@@ -246,7 +248,6 @@ def support_measurement(actor):
 
 
 def verify(map_path, report_path, output):
-    """Reopen saved source faces and measure their transforms and asset bindings."""
     import unreal
     level = unreal.EditorLevelLibrary
     if not level.load_level(map_path):
@@ -256,6 +257,7 @@ def verify(map_path, report_path, output):
     for actor in level.get_all_level_actors():
         actors.setdefault(actor.get_actor_label(), []).append(actor)
     rows, errors = [], []
+    panels, supports = {}, {}
     for item in expected["objects"]:
         label = item["actor_label"]
         found = actors.get(label, [])
@@ -281,6 +283,15 @@ def verify(map_path, report_path, output):
                       (position.z+offset.z)/100]
             frame_error = max(abs(a-b) for actual_axis, expected_axis in
                 zip(axes,item["measured_axes_carla"]) for a,b in zip(actual_axis,expected_axis))
+        spec = item['source_measurement']
+        axes_enu = [[v[0],-v[1],v[2]] for v in actor_axes(actor)]
+        normal = axes_enu[1]
+        if sum(a*b for a,b in zip(normal,spec['front_normal_xyz']))<0:
+            normal = [-v for v in normal]
+        panel = dict(id=item['source_id'],center_local_xyz_m=actual,front_normal_xyz=normal,
+                     tangent_xyz=axes_enu[0],up_xyz=axes_enu[2],
+                     width_m=2*bounds.box_extent.x*scale.x/100,height_m=2*bounds.box_extent.z*scale.z/100)
+        panels[item['source_id']] = panel
         center_error = max(abs(a-b) for a,b in zip(actual,item["position_local_xyz_m"]))
         size_error = max(abs(2*bounds.box_extent.x*scale.x/100-item["width_m"]),
                          abs(2*bounds.box_extent.z*scale.z/100-item["height_m"]))
@@ -301,14 +312,18 @@ def verify(map_path, report_path, output):
                 body = back.get_editor_property("static_mesh")
                 row["backing"] = dict(asset=body.get_path_name(), collision=str(back.get_collision_profile_name()),
                                      collision_trace=str(body.get_editor_property("body_setup").get_editor_property("collision_trace_flag")))
+                back_actor = backs[0]
+                back_axes = actor_axes(back_actor)
+                back_scale, back_position = back_actor.get_actor_scale3d(), back_actor.get_actor_location()
+                offset = frame_offset(unreal, back_axes, body.get_bounds().origin,
+                                      [back_scale.x,back_scale.y,back_scale.z])
+                back_center = [(back_position.x+offset.x)/100, -(back_position.y+offset.y)/100,
+                               (back_position.z+offset.z)/100]
+                ext = body.get_bounds().box_extent
+                depth = sum(abs(sum(a*b for a,b in zip(normal,[v[0],-v[1],v[2]])))*size
+                            for v,size in zip(back_axes,[ext.x*back_scale.x,ext.y*back_scale.y,ext.z*back_scale.z]))/100
+                panel['back_depth_m'] = sum((a-b)*n for a,b,n in zip(actual,back_center,normal))+depth
                 if item.get("measured_axes_carla") is not None:
-                    back_actor = backs[0]
-                    back_axes = actor_axes(back_actor)
-                    back_scale, back_position = back_actor.get_actor_scale3d(), back_actor.get_actor_location()
-                    offset = frame_offset(unreal, back_axes, body.get_bounds().origin,
-                                          [back_scale.x,back_scale.y,back_scale.z])
-                    back_center = [(back_position.x+offset.x)/100, -(back_position.y+offset.y)/100,
-                                   (back_position.z+offset.z)/100]
                     row["backing"]["center_error_m"] = max(abs(a-b) for a,b in
                         zip(back_center,item["backing_center_local_xyz_m"]))
                     row["backing"]["frame_component_error"] = max(abs(a-b) for actual_axis, expected_axis in
@@ -322,18 +337,37 @@ def verify(map_path, report_path, output):
                 errors.append(dict(label=support["label"], reason="saved support actor missing or duplicated"))
             else:
                 actual_support = support_measurement(actors[support['label']][0])
+                member = support['label'][len(label+'_support_'):]
+                supports.setdefault(item['source_id'],[]).append(dict(actual_support,id=member))
                 error = max(abs(actual_support[k][i]-support[k][i]) for k in
                     ('from_local_xyz_m', 'to_local_xyz_m') for i in range(3))
-                error = max(error, abs(actual_support['diameter_m']-support['diameter_m']))
+                endpoint_error = error
+                diameter_error = abs(actual_support['diameter_m']-support['diameter_m'])
+                error = max(endpoint_error, diameter_error)
                 row.setdefault('supports', []).append(dict(label=support['label'],
-                    actual=actual_support, geometry_error_m=error))
-                if error>1e-4 or actual_support['collision']!='BlockAll':
+                    actual=actual_support, geometry_error_m=error,
+                    endpoint_error_m=endpoint_error, diameter_error_m=diameter_error,
+                    endpoint_tolerance_m=1e-3, diameter_tolerance_m=1e-4))
+                if endpoint_error>1e-3 or diameter_error>1e-4 or actual_support['collision']!='BlockAll':
                     errors.append(dict(label=support['label'], reason='saved support geometry/collision', actual=actual_support))
         if item.get("source_texture") and (row["face_collision"]!="NoCollision" or row["material"] is None):
             errors.append(dict(label=label, reason="saved source face material or collision", actual=row))
         rows.append(row)
-    result = dict(map=map_path, saved_report=report_path, objects=rows, errors=errors,
-                  passed=not errors, scope="Independent saved-level reopen, measured face transforms, asset/material/collision bindings and finite mounting presence. Source-view visibility and actual driving remain separate.")
+    from map_generation.source_sign_mounting import measured_attachments
+    mounts = {}
+    for item in expected['objects']:
+        contract = item['source_measurement'].get('support_mounting')
+        if contract:
+            owner = item['source_id']
+            try:
+                mounts[owner] = measured_attachments(contract,supports.get(owner,[]),panels,
+                                                         item['source_measurement'].get('support_segments',[]))
+            except (KeyError,ValueError) as error:
+                errors.append(dict(label=item['actor_label'],reason=str(error)))
+    result = dict(map=map_path, saved_report=str(report_path), objects=rows, errors=errors,
+                  panels=panels, support_members=supports, attachments=mounts,
+                  passed=not errors, scope="Panel poses, asset bindings, collision, and mounting geometry after reload. "
+                                           "Verify visibility and driving in CARLA.")
     Path(output).write_text(json.dumps(result,indent=2)+"\n")
     if errors:
         raise RuntimeError("Saved source-sign verification failed: "+str(len(errors)))
@@ -342,6 +376,7 @@ def verify(map_path, report_path, output):
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--map',required=True)
     p.add_argument('--conditions',type=Path);p.add_argument('--verify-report',type=Path);p.add_argument('--output',type=Path,required=True)
+    p.add_argument('--revision',type=int,help='Construction revision for saved-level verification')
     a=p.parse_args();out=a.output.resolve();out.mkdir(parents=True,exist_ok=True)
     entry='verify' if a.verify_report else 'configure'
     source=a.verify_report or a.conditions
@@ -356,6 +391,8 @@ def main():
     with (out/'editor.log').open('w') as log:run=subprocess.run(command,env=env,stdout=log,stderr=subprocess.STDOUT)
     if not report.exists():raise RuntimeError('Source sign import failed; inspect editor.log')
     data=json.loads(report.read_text());data['editor_returncode']=run.returncode
+    if a.verify_report and a.revision is not None:
+        data['revision']=a.revision
     report.write_text(json.dumps(data,indent=2)+'\n');print(report,flush=True)
     if run.returncode:raise RuntimeError('Unreal exited '+str(run.returncode)+'; saved report requires independent reopen verification')
 

@@ -1,9 +1,4 @@
-"""Build OpenDRIVE roads and physical meshes from the fused SceneIR graph.
-
-scenariogeneration writes geometry and profiles; SciPy provides interpolation
-and arc-length operations. Junction movements follow fitted source intervals.
-"""
-
+"""Build OpenDRIVE roads and physical meshes from the fused SceneIR graph."""
 import json
 import math
 import pickle
@@ -24,11 +19,6 @@ from scenariogeneration import xodr
 
 
 def stable_elevation_rows(rows, end, tolerance=1e-5):
-    """Avoid CARLA cancellation when local cubics are expanded at large road s.
-
-    Well-conditioned cubics remain exact. Affected intervals retain endpoints
-    and use linear chords with analytically bounded height error.
-    """
     rows=list(rows);origin_shift=0.
     if rows and 0<rows[0][0]<1e-9:
         start,a,b,c,d=map(float,rows[0]);delta=-start
@@ -61,7 +51,7 @@ def stable_elevation_rows(rows, end, tolerance=1e-5):
 
 @dataclass
 class Curve:
-    coefficients: np.ndarray  # global xy, ascending powers of normalized p
+    coefficients: np.ndarray
 
     def __post_init__(self):
         self.x = Polynomial(self.coefficients[:, 0])
@@ -113,6 +103,7 @@ class LaneGeometry:
     curves: list
     elevations: object
     widths: tuple
+    width_profile: tuple = None
 
     def __post_init__(self):
         self.knots = np.r_[0.0, np.cumsum([curve.length for curve in self.curves])]
@@ -127,7 +118,19 @@ class LaneGeometry:
         return np.r_[self.xy(s), float(self.elevations(s))]
 
     def width(self, s):
+        if self.width_profile is not None:
+            return float(np.interp(s, *self.width_profile))
         return self.widths[0] + (self.widths[1] - self.widths[0]) * s / self.length
+
+    def width_rows(self, start, end):
+        if self.width_profile is None:
+            yield start, self.width(start), (self.widths[1] - self.widths[0]) / self.length
+            return
+        stations = self.width_profile[0]
+        inside = stations[(stations > start + 1e-7) & (stations < end - 1e-7)]
+        knots = np.r_[start, inside, end]
+        widths = np.interp(knots, *self.width_profile)
+        yield from zip(knots[:-1], widths[:-1], np.diff(widths) / np.diff(knots))
 
     def add_plan(self, plan, start, end):
         def add_part(curve, lo, hi):
@@ -138,8 +141,6 @@ class LaneGeometry:
             exact = np.column_stack([curve.x(middle), curve.y(middle)])
             interpolation_error = np.max(np.linalg.norm(exact - (points[:-1] + points[1:]) / 2, axis=1))
             length_error = hi - lo - np.linalg.norm(np.diff(points, axis=0), axis=1).sum()
-            # CARLA samples each paramPoly3 with at least five straight chords.
-            # Split the same polynomial where that approximation loses precision.
             if max(interpolation_error, length_error) > 0.0015 and hi - lo > 0.01:
                 mid = (lo + hi) / 2
                 add_part(curve, lo, mid)
@@ -165,12 +166,17 @@ class LaneGeometry:
 
 
 def source_fit_stations(chord, fit_step):
-    """Keep every source knot; omit numerical duplicates among added grid knots."""
     extra = np.arange(0, chord[-1], fit_step)
     right = np.searchsorted(chord, extra)
     distance = np.minimum(np.abs(extra-chord[np.minimum(right,len(chord)-1)]),
                           np.abs(extra-chord[np.maximum(right-1,0)]))
     return np.sort(np.r_[chord, extra[distance > 1e-7]])
+
+
+def corridor_profile(lane, chord, arc):
+    if 'corridor_width_profile' in lane:
+        fractions, widths = np.asarray(lane['corridor_width_profile']).T
+        return np.interp(fractions * chord[-1], chord, arc), widths
 
 
 def fit_lane(lane, fit_step):
@@ -180,7 +186,6 @@ def fit_lane(lane, fit_step):
     if len(points) < 2 or not np.all(np.isfinite(points)):
         raise ValueError(f"Lane {lane['id']} lacks a finite, nonzero centreline")
     chord = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(points[:, :2], axis=0), axis=1))]
-    # Include every source knot. Extra chord samples keep corner smoothing local.
     samples = source_fit_stations(chord, fit_step)
     xyz = np.column_stack([np.interp(samples, chord, points[:, i]) for i in range(3)])
     if "boundary_shape" in lane or "parametric_xy_segments" in lane:
@@ -191,14 +196,14 @@ def fit_lane(lane, fit_step):
             shape = BoundaryShape.from_dict(lane["boundary_shape"])
             curves = [Curve(c) for c in shape.polynomial_segments()]
         arc = np.r_[0., np.cumsum([c.length for c in curves])]
-        # Map source heights by normalized arc length; widths use the endpoint policy.
         height_stations = chord/chord[-1]*arc[-1]
         if 'parametric_elevation_rows' in lane:
             rows=np.asarray(lane['parametric_elevation_rows'],dtype=float)
             elevation=PPoly(rows[:,[4,3,2,1]].T,np.r_[rows[:,0],arc[-1]])
         else:
             elevation = PchipInterpolator(height_stations, points[:, 2])
-        geometry = LaneGeometry(curves, elevation, tuple(lane.get("end_widths_m", [lane["width_m"]]*2)))
+        geometry = LaneGeometry(curves, elevation, tuple(lane.get("end_widths_m", [lane["width_m"]]*2)),
+                                corridor_profile(lane, chord, height_stations))
         discrepancy = max(LineString(points[:, :2]).distance(Point(c.xy(p)))
                           for c in curves for p in (.25, .5, .75))
         midpoints = (height_stations[:-1]+height_stations[1:])/2
@@ -215,7 +220,7 @@ def fit_lane(lane, fit_step):
     arc = np.r_[0.0, np.cumsum([c.length for c in curves])]
     elevation = PchipInterpolator(arc, xyz[:, 2])
     widths = tuple(lane.get("end_widths_m", [lane["width_m"], lane["width_m"]]))
-    geometry = LaneGeometry(curves, elevation, widths)
+    geometry = LaneGeometry(curves, elevation, widths, corridor_profile(lane, samples, arc))
     source_line = LineString(points[:, :2])
     xy_error, z_error = [], []
     for i, curve in enumerate(curves):
@@ -229,7 +234,6 @@ def fit_lane(lane, fit_step):
 
 
 def chord_station_to_arc(lane, geometry, station, fit_step=1.0):
-    """Locate a source-polyline cut on the exact curve used by the compiler."""
     points=np.asarray(lane['centerline'],dtype=float)
     points=points[np.r_[True,np.linalg.norm(np.diff(points[:,:2],axis=0),axis=1)>1e-7]]
     chord=np.r_[0.,np.linalg.norm(np.diff(points[:,:2],axis=0),axis=1).cumsum()]
@@ -242,7 +246,6 @@ def chord_station_to_arc(lane, geometry, station, fit_step=1.0):
 
 
 def arc_station_to_chord(lane, geometry, station, fit_step=1.0):
-    """Inverse source station mapping for compiler-only subdivisions."""
     points=np.asarray(lane['centerline'],dtype=float)
     points=points[np.r_[True,np.linalg.norm(np.diff(points[:,:2],axis=0),axis=1)>1e-7]]
     chord=np.r_[0.,np.linalg.norm(np.diff(points[:,:2],axis=0),axis=1).cumsum()]
@@ -277,7 +280,6 @@ def lane_type(classes):
 
 
 def physical_junction_groups(scene, lanes, edges, geometries):
-    """Group real internal lanes plus their shared graph ports, then enumerate movements."""
     polygons = {j["id"]: Polygon(np.asarray(j["boundary"])[:, :2])
                 for j in scene["coarse_map"]["junctions"] if len(j["boundary"]) >= 3}
     polygon_ids = list(polygons)
@@ -290,7 +292,6 @@ def physical_junction_groups(scene, lanes, edges, geometries):
     for a, b in edges:
         ports.add_edge((a, "end"), (b, "start"))
     assignments = {}
-    # Retain source-junction coverage cuts as declared open road ends.
     open_boundaries = scene["fusion_map"].get("open_internal_boundaries", {})
     predecessors = {key: [] for key in lanes}
     for a, b in edges:
@@ -308,9 +309,6 @@ def physical_junction_groups(scene, lanes, edges, geometries):
                 and observed_field is not None and bool(observations)
                 and not any(row["observed_links"][observed_field] for row in observations))
             if evidence.get("kind") == "external_source_reference" and side == "end":
-                # A source map can name an unavailable successor. Keep the
-                # referenced port unresolved while compiling every known span.
-                # Verify against the raw map, not a filtered candidate subset.
                 raw_map = json.loads(Path(evidence["source_map"]).read_text())
                 raw_lanes = {row["id"]: row for row in raw_map["lane_segments"].values()}
                 references = raw_lanes[source["source_lane_id"]]["successors"]
@@ -339,13 +337,11 @@ def physical_junction_groups(scene, lanes, edges, geometries):
         if source_node is not None:
             assignments[key] = source_node
             ports.add_edge((key, "start"), ("@sumo:" + source_node, "anchor"))
-    # AV2 internal lanes without a SUMO anchor may still cross inside one intersection.
     unanchored = [key for key, lane in lanes.items() if lane.get("is_intersection") and key not in assignments and key not in open_boundaries]
     for i, a in enumerate(unanchored):
         for b in unanchored[i + 1:]:
             if LineString(np.asarray(lanes[a]["centerline"])[:, :2]).distance(LineString(np.asarray(lanes[b]["centerline"])[:, :2])) < 1:
                 ports.add_edge((a, "start"), (b, "start"))
-    # Use source subcurves and aligned ports for accesses that split parallel lanes.
     for binding in scene.get('native_compilation', {}).get('junction_port_groups', []):
         first, second = map(tuple, binding['ports'])
         if first not in ports or second not in ports:
@@ -366,7 +362,6 @@ def physical_junction_groups(scene, lanes, edges, geometries):
         incoming = sorted({a for a, b in selected_edges if a not in body})
         outgoing = sorted({b for a, b in selected_edges if b not in body})
         subgraph = graph.subgraph(set(body) | set(incoming) | set(outgoing)).copy()
-        # A movement stops at its first external outgoing lane.
         subgraph.remove_edges_from([(a, b) for a, b in subgraph.edges if a in outgoing or b in incoming])
         paths = [path for a in incoming for b in outgoing for path in nx.all_simple_paths(subgraph, a, b)]
         covered = {key for path in paths for key in path[1:-1]}
@@ -378,7 +373,6 @@ def physical_junction_groups(scene, lanes, edges, geometries):
 
 
 def resolve_source_route(route_ids, lanes, source_paths=None):
-    """Expand retained source-parent references after an exact lane subdivision."""
     children = {}
     for key, lane in lanes.items():
         parent = lane.get('source_parent_lane_id')
@@ -405,7 +399,6 @@ def resolve_source_route(route_ids, lanes, source_paths=None):
     for key in supplied:
         positions = children.get(key, {})
         parts = list(positions)
-        # An explicitly supplied sequence of child intervals is already a route.
         if len(parts) > 1 and not (set(parts) - {key}) & requested:
             parts = sorted(parts, key=positions.get)
             if any(b not in lanes[a]['successors'] for a, b in zip(parts, parts[1:])):
@@ -449,16 +442,16 @@ def make_road(rid, pieces, geometries, classes, speed, junction=-1):
     lane, offset, elevation_rows = None, 0.0, []
     for key, start, end in pieces:
         geometry = geometries[key]
-        slope = (geometry.widths[1] - geometry.widths[0]) / geometry.length
-        width = geometry.width(start)
-        if lane is None:
-            lane = xodr.Lane(lane_type(classes), a=width, b=slope)
-            section = xodr.LaneSection(0, xodr.Lane())
-            section.add_right_lane(lane)
-            lanes.add_lanesection(section)
-        else:
-            lane.add_lane_width(a=width, b=slope, soffset=offset)
-        lanes.add_laneoffset(xodr.LaneOffset(offset, width / 2, slope / 2))
+        for s, width, slope in geometry.width_rows(start, end):
+            at = offset + (s - start)
+            if lane is None:
+                lane = xodr.Lane(lane_type(classes), a=width, b=slope)
+                section = xodr.LaneSection(0, xodr.Lane())
+                section.add_right_lane(lane)
+                lanes.add_lanesection(section)
+            else:
+                lane.add_lane_width(a=width, b=slope, soffset=at)
+            lanes.add_laneoffset(xodr.LaneOffset(at, width / 2, slope / 2))
         geometry.add_plan(plan, start, end)
         elevation_rows.extend(geometry.elevation_rows(start, end, offset))
         offset += end - start
@@ -480,13 +473,15 @@ def build_network(scene, output, trim=0.5, fit_step=1.0, workers=1, reuse_xodr=F
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     lanes = {lane["id"]: lane for lane in scene["fusion_map"]["lanes"]}
+    corridors = {key: [lane['centerline'], lane.get('end_widths_m'), lane.get('corridor_width_profile')]
+                 for key, lane in lanes.items()
+                 if 'source_corridor_revision' in lane or 'source_corridor_transition_revision' in lane}
     geometries, fits = {}, {}
     jobs = ((key, lanes[key], fit_step) for key in sorted(lanes))
     if workers == 1:
         for key, geometry, report in map(_fit_job, jobs):
             geometries[key], fits[key] = geometry, report
     else:
-        # Workers inherit the launcher's taskset CPU allocation.
         with ProcessPoolExecutor(max_workers=workers) as pool:
             for count, (key, geometry, report) in enumerate(pool.map(_fit_job, jobs, chunksize=16), 1):
                 geometries[key], fits[key] = geometry, report
@@ -496,6 +491,8 @@ def build_network(scene, output, trim=0.5, fit_step=1.0, workers=1, reuse_xodr=F
     external = sorted({(key, successor) for key, lane in lanes.items() for successor in lane["successors"] if successor not in lanes})
     if reuse_xodr:
         mapping = json.loads((output / "road_lane_ids.json").read_text())
+        if mapping.get('corridor_geometry', {}) != corridors:
+            raise ValueError("Road clearance changed. Rebuild OpenDRIVE and surface samples together.")
         if set(mapping["lane_to_road_intervals"]) != set(lanes):
             raise ValueError("Existing compilation has a different set of source lanes")
         ids = mapping["key_to_road_id"]
@@ -657,6 +654,8 @@ def build_network(scene, output, trim=0.5, fit_step=1.0, workers=1, reuse_xodr=F
                "road_lane_ids": {str(ids[key]): key for key in sorted(cuts)}, "roads": metadata,
                "lane_to_road_intervals": lane_intervals, "physical_junctions": physical,
                "native_permission_scope": "CARLA waypoint links do not enforce vehicle classes. Preserve allowed_classes for class-aware routing; non-passenger lanes use restricted/biking types."}
+    if corridors:
+        mapping['corridor_geometry'] = corridors
     mapping_path.write_text(json.dumps(mapping, indent=2) + "\n")
     return {"path": path, "roads": roads, "intervals": intervals, "geometries": geometries, "expected": expected,
             "mapping": mapping, "fits": fits, "bridges": [v for v in bridges.values() if v], "external_successors": external,
@@ -665,7 +664,6 @@ def build_network(scene, output, trim=0.5, fit_step=1.0, workers=1, reuse_xodr=F
 
 
 def close_surface_connections(meshes, road_mesh_paths, successors):
-    """Fill cap gaps only along the compiled road graph, without moving lanes."""
     import shapely
 
     connections = {pair for path in road_mesh_paths.values() for pair in zip(path, path[1:])}
@@ -674,7 +672,6 @@ def close_surface_connections(meshes, road_mesh_paths, successors):
     triangles = np.concatenate([np.asarray(m["vertices"])[np.asarray(m["faces"],dtype=int).reshape(-1,3)] for m in meshes])
     polygons = shapely.polygons(triangles[:, :, :2])
     tree = STRtree(polygons)
-    # Union only faces intersecting the current cap.
     patch_bins, patches = {}, []
     def cells(geometry):
         low = np.floor(np.asarray(geometry.bounds[:2]) / 10).astype(int)
@@ -689,8 +686,6 @@ def close_surface_connections(meshes, road_mesh_paths, successors):
         a, b = meshes[first], meshes[second]
         caps = np.asarray([a["left_boundary"][-1], a["right_boundary"][-1],
                            b["left_boundary"][0], b["right_boundary"][0]])
-        # Rotated cross sections can cross at their centers. Their convex hull
-        # fills both wedges; an ordered quad would become a self-crossing face.
         hull = shapely.convex_hull(shapely.multipoints(caps[:, :2]))
         if hull.area == 0:
             continue
@@ -733,7 +728,6 @@ def close_surface_connections(meshes, road_mesh_paths, successors):
             parts=shapely.get_parts(remaining);parts=parts[shapely.area(parts)>0]
             circles=shapely.maximum_inscribed_circle(parts,tolerance=1e-7)
             residual_width=float(2*np.max(shapely.length(circles)))
-            # Require numerical slivers to fit within the 0.1 mm endpoint margin.
             if residual_width>1e-4:
                 raise ValueError(f"Connection closure left uncovered area at {a['id']} -> {b['id']}: area={residual}, width={residual_width}")
         index = len(patches)
@@ -768,9 +762,12 @@ def sample_and_check(scene, built, output, sample_step=0.5, carla_root=None, reu
     mesh_winding = {"reoriented_triangles": 0, "zero_area_triangles_omitted": 0}
     width_steps = []
     cache_path=output/'surface_samples.pkl'
+    corridors = built["mapping"].get('corridor_geometry', {})
     if reuse_samples:
         with cache_path.open('rb') as stream:
             cache=pickle.load(stream)
+        if cache.get('corridor_geometry', {}) != corridors:
+            raise ValueError('Road clearance changed. Resample the compiled OpenDRIVE roads.')
         if cache.get('sampling_version')!=2 or cache['sample_step']!=sample_step or cache['map_id']!=scene['map_id']:
             raise ValueError('Sampling cache belongs to a different map, spacing or sampler version')
         (meshes,parse_errors,height_errors,width_errors,road_mesh_paths,per_lane_errors,
@@ -791,12 +788,12 @@ def sample_and_check(scene, built, output, sample_step=0.5, carla_root=None, reu
                 geometry = built["geometries"][key]
                 vertices, faces, left, right = [], [], [], []
                 errors = []
-                # Dense road profiles and original knots use the exact same final XODR.
+                knots = geometry.knots
+                if geometry.width_profile is not None:
+                    knots = np.r_[knots, geometry.width_profile[0]]
                 sample_s = np.unique(np.r_[np.linspace(0, end - start, max(3, math.ceil((end - start) / sample_step) + 1)),
-                                           geometry.knots[(geometry.knots > start) & (geometry.knots < end)] - start])
+                                           knots[(knots > start) & (knots < end)] - start])
                 sample_s = sample_s[np.r_[True, np.diff(sample_s) > 1e-6]]
-                # CARLA accepts float32 stations. Keep each source cap on its
-                # own side of a piece boundary, where elevation/width may jump.
                 margin = min(1e-4, lengths[rid] * 1e-3)
                 lower = max(cursor, margin)
                 upper = min(cursor + end - start, lengths[rid] - margin)
@@ -819,8 +816,6 @@ def sample_and_check(scene, built, output, sample_step=0.5, carla_root=None, reu
                     error = float(np.linalg.norm(xyz - expected_xyz))
                     errors.append(error)
                     height_errors.append(float(abs(xyz[2] - expected_xyz[2])))
-                    # Width records are right-continuous at piece boundaries; float32
-                    # s may lie in the following source interval at their shared knot.
                     active = min(len(pieces) - 1, int(np.searchsorted(piece_offsets, s, side="right") - 1))
                     active_key, active_start, _ = pieces[active]
                     expected_width = built["geometries"][active_key].width(active_start + s - piece_offsets[active])
@@ -858,7 +853,7 @@ def sample_and_check(scene, built, output, sample_step=0.5, carla_root=None, reu
                 cursor += end - start
         if len(meshes)>10000:
             with cache_path.open('wb') as stream:
-                pickle.dump(dict(sampling_version=2,sample_step=sample_step,map_id=scene['map_id'],values=(meshes,
+                pickle.dump(dict(sampling_version=2,sample_step=sample_step,map_id=scene['map_id'],corridor_geometry=corridors,values=(meshes,
                     parse_errors,height_errors,width_errors,road_mesh_paths,per_lane_errors,
                     mesh_winding,width_steps)),stream,protocol=5)
             print(dict(stage='native_surface_samples_saved',meshes=len(meshes),samples=len(parse_errors)),flush=True)
@@ -894,7 +889,6 @@ def sample_and_check(scene, built, output, sample_step=0.5, carla_root=None, reu
         if abs(delta) > 0.01:
             width_steps.append({"road_id": ids[a], "next_road_id": ids[b],
                                 "from_source": a, "to_source": b, "width_change_m": delta})
-    # Native topology can expose wrong-direction edges that Waypoint.next filters out.
     topology = {(a.road_id, b.road_id) for a, b in parsed.get_topology() if a.road_id != b.road_id}
     expected_topology = {(a, b) for a, targets in built["expected"].items() for b in targets
                          if "passenger" in built["mapping"]["roads"][str(a)]["allowed_classes"]}
@@ -936,14 +930,15 @@ def sample_and_check(scene, built, output, sample_step=0.5, carla_root=None, reu
               "source_edge_coverage": {"covered": len(built["covered_source_edges"]), "missing": missing_source_edges, "extra": extra_source_edges},
               "physical_junction_checks": junction_checks, "core_route": core_links,
               "core_route_resolution": core_resolution, "external_successor_references": built["external_successors"],
-              "source_fit": {"method": "SciPy PCHIP xy retaining source knots, or explicit boundary_shape cubic segments; elevation PCHIP on planar arc length; linear endpoint width",
+              "source_fit": {"method": "PCHIP or explicit cubic segments for XY, elevation by planar arc length and piecewise linear lane widths.",
                              "max_xy_deviation_m": max(v["max_xy_deviation_from_source_polyline_m"] for v in fits.values()),
                              "max_height_deviation_m": max(v["max_height_deviation_from_source_polyline_m"] for v in fits.values()), "lanes": fits},
               "carla_parameter_check": {"sample_count": len(parse_errors), "max_position_error_m": max(parse_errors),
                                         "max_height_error_m": max(height_errors), "max_width_error_m": max(width_errors),
                                         "worst_sources": sorted(per_lane_errors.items(), key=lambda x: x[1], reverse=True)[:10]},
               "source_gap_bridges": built["bridges"], "source_width_steps_at_connections": width_steps,
-              "source_piece_cap_offsets": {"scope": "Retained source endpoint differences; one-sided native sampling does not alter them. Physical surface and driving review remain required.",
+              "source_piece_cap_offsets": {"scope": "Original endpoint differences with one-sided native samples. Check surface "
+                                                    "continuity and driving separately.",
                   "count": len(source_piece_joins), "maximum_gap_m": max((x["position_gap_m"] for x in source_piece_joins), default=0),
                   "joins": source_piece_joins},
               "mesh_count": len(meshes), "mesh_winding": mesh_winding, "connection_closure": closure,
@@ -951,9 +946,10 @@ def sample_and_check(scene, built, output, sample_step=0.5, carla_root=None, reu
                   "native_is_junction_count": sum(item["native_is_junction"] for item in internal_coverage),
                   "fraction": sum(item["native_is_junction"] for item in internal_coverage) / len(internal_coverage) if internal_coverage else None,
                   "lanes": internal_coverage,
-                  "scope": "All source internal lanes are represented inside standard full entry-to-exit connecting roads, grouped by SUMO node and AV2 intersection geometry/connectivity. Native junction membership is checked for every copy."},
-              "scope": "Offline CARLA geometry and explicit graph traversal. Vehicle-class legality remains SceneIR metadata; no traffic signals, server driving, banking or GNSS validation."}
-    # Retain completed geometry/topology evidence before constructing a planner.
+                  "scope": "Internal lanes grouped into entry-to-exit roads by SUMO node, AV2 intersection geometry, and "
+                           "connectivity. Check each copy against its native junction."},
+              "scope": "Offline CARLA geometry and graph traversal. Vehicle permissions come from SceneIR. Signals, "
+                       "driving, banking, and GNSS require runtime checks."}
     (output / "road_geometry_check.json").write_text(json.dumps(report, indent=2) + "\n")
     if carla_root and core_ids:
         sys.path.insert(0, str(Path(carla_root) / "PythonAPI/carla"))
@@ -992,7 +988,6 @@ def sample_and_check(scene, built, output, sample_step=0.5, carla_root=None, reu
         core_resolution['official_planner_endpoints'] = dict(start_source_lane=first_source, end_source_lane=last_source,
             start_native_interval=first_interval, end_native_interval=last_interval,
             start_road_s_m=start_s, end_road_s_m=end_s, compatible_endpoint_pairs=len(options))
-        # Save geometry and topology results before reporting planner failures.
         planner = planner_class(parsed, 1.0)
         try:
             trace = planner.trace_route(start.transform.location, end.transform.location)
@@ -1016,7 +1011,6 @@ def sample_and_check(scene, built, output, sample_step=0.5, carla_root=None, reu
         probe = {"passed": ok, "waypoint_count": len(trace), "road_ids": traced_ids,
                  "requested_start_road": first, "requested_end_road": last,
                  "source_metadata_allows_passenger": class_allowed}
-        # Check the full movement through its receiving lane when coordinate localization is ambiguous.
         end_metadata = built["mapping"]["roads"][str(last)]
         if not ok and nearest_end.road_id != last and end_metadata["kind"] == "movement":
             receiver = end_metadata["to_lane_id"]
@@ -1046,7 +1040,6 @@ def sample_and_check(scene, built, output, sample_step=0.5, carla_root=None, reu
                              "localized_receiver_road_id": localized_exit.road_id,
                              "complete_requested_movement_traversed": full_movement, "error": exit_error,
                              "scope": "Existing receiving lane continuation; original coordinate localization failure retained."}}
-        # Use explicit native endpoints after recording coordinate-based localization.
         if native_planner and not probe["passed"] and (
                 nearest_start.road_id != first or nearest_end.road_id != last):
             location_probe = probe
@@ -1066,8 +1059,8 @@ def sample_and_check(scene, built, output, sample_step=0.5, carla_root=None, reu
                      "original_location_probe": location_probe,
                      "source_identity_probe": {"error": source_error,
                          "start_road_s_m": start_s, "end_road_s_m": end_s,
-                         "scope": "Original source-backed native endpoints; no road or permission change. "
-                                  "Nearest-coordinate localization failure retained; no driving claim."}}
+                         "scope": "Original road endpoints and permissions, including nearest-point localization failures. "
+                                  "Driving remains untested."}}
         probe["implementation"] = type(planner).__name__
         report["official_global_route_planner"] = probe
         report["passed"] &= probe["passed"]

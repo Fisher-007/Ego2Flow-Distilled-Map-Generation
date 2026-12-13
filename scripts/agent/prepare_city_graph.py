@@ -1,4 +1,4 @@
-"""Attach reviewed city observations and actual fusion feedback to the shared graph."""
+"""Add observations and road fusion results to the traffic graph."""
 
 import argparse
 import json
@@ -8,11 +8,11 @@ import numpy as np
 from shapely.geometry import LineString, box
 from shapely.strtree import STRtree
 
+from map_generation.access_fusion import missing_source_branches, same_way_dead_ends
 from map_generation.information_graph import enrich, compile_conditions
 
 
 def control_graph(root, review_path):
-    """Retain calibrated control observations and the agent's actual view review."""
     review=json.loads(review_path.read_text())
     decisions={(row['log_id'],row['source_id']):row for row in review['reviews']}
     graph=dict(nodes=[],edges=[],decisions=[])
@@ -107,6 +107,14 @@ def main():
                                    source=str(args.scene.resolve()), resolution="pending"))
         for lane_id in port["lane_ids"]:
             graph["edges"].append(dict(source=lane_id, relation="requires_review", target=key))
+    open_through_lanes = (same_way_dead_ends(scene, missing_source_branches(scene))
+                          if scene.get('coarse_map',{}).get('lanes') else [])
+    for row in open_through_lanes:
+        key = 'feedback:source_through_route:' + '/'.join((row['from_lane'],row['source_path'][1],row['to_lane']))
+        graph['nodes'].append(dict(id=key, kind='source_state_candidate', content=row,
+            source=str(args.scene.resolve()), resolution='check_native_successors_and_drive_through'))
+        for lane_id in (row['from_lane'],row['to_lane']):
+            graph['edges'].append(dict(source=lane_id, relation='requires_review', target=key))
     junctions = json.loads(args.junction_review.read_text())["uncovered_groups"] if args.junction_review else []
     for index, group in enumerate(junctions):
         key = f'feedback:native_junction:{index}'
@@ -165,8 +173,6 @@ def main():
             graph['edges'].append(dict(source=key,relation='corresponds_to',target=fine_id))
         graph['decisions'].append(dict(source_id=key,task=task,choice='retain',agent=reviewed['agent'],
             reason=override['evidence'],required_properties=['observed_fine_geometry','source_directed_path','native_continuity'],evidence_ids=[]))
-    # A source frame is shared by its roads, camera calibration and traffic.
-    # Keep this dependency visible when an Area uses a registered observation.
     assembly=scene['source_info'].get('assembly_review',{})
     for row in assembly.get('log_registrations',[]):
         key='source_frame:'+row['log_id'];task='task:city_source_alignment'
@@ -190,7 +196,7 @@ def main():
             graph["edges"].append(dict(source=source_id, relation="requires_review", target=key))
     graph["city_review"] = {"review":str(args.review), "agent":reviewed["agent"],
         "source_ownership":reviewed["source_ownership"],
-        "scope":"Reviewed camera observations and actual fusion failures. Control-to-lane bindings, source registration, native assets and driving remain separate review tasks."}
+        "scope":"Camera observations and fusion errors. Verify registration, lane controls, native assets, and driving separately."}
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output/"graph.json").write_text(json.dumps(graph, separators=(",", ":"))+"\n")
     conditions = compile_conditions(graph, scene)
@@ -198,6 +204,7 @@ def main():
     summary = dict(nodes=len(graph["nodes"]), edges=len(graph["edges"]),
                    reviewed_areas=len(tasks), decisions=len(graph["decisions"]),
                    fusion_failures=len(scene["fusion_map"]["unresolved_boundaries"]),
+                   open_source_through_lanes=len(open_through_lanes),
                    junction_path_preflight_failures=len(junctions), source_state_candidates=len(conflicts),
                    reviewed_control_observations=sum(n['kind']=='observed_control' for n in graph['nodes']),
                    confirmed_control_relations=len(conditions["confirmed_control_relations"]),

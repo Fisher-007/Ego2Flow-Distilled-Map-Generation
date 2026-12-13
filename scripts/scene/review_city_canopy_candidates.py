@@ -1,4 +1,4 @@
-"""Project extracted canopy candidates into their actual calibrated source views."""
+"""Project tree canopies into calibrated source images."""
 import argparse,json
 from pathlib import Path
 import cv2
@@ -37,6 +37,6 @@ def main():
   selected=sorted(records,key=lambda q:q['area'])[i:i+2];images=[cv2.imread(q['sheet'])for q in selected];w=max(x.shape[1]for x in images);images=[cv2.copyMakeBorder(x,0,0,0,w-x.shape[1],cv2.BORDER_CONSTANT,value=(255,255,255))for x in images];cv2.imwrite(str(a.output/('sheet_%02d.jpg'%(i//2))),np.concatenate(images,axis=0))
  report=dict(records=sorted(records,key=lambda q:q['area']),source_log_count=len(source_counts),
   source_candidate_count=sum(source_counts.values()),
-  candidate_reference='Each visible.candidate is the original zero-based index in record.evidence. Repeated Area/view projections share that source candidate; they do not create physical objects.',scope='Calibrated source projection only. Agent must distinguish tree crowns/trunks from facade returns and occlusion. Candidate location/extent is approximate; no candidate is selected automatically.')
+  candidate_reference='Each visible.candidate is the original zero-based index in record.evidence. Repeated Area/view projections share that source candidate; they do not create physical objects.',scope='Candidate canopy projections in calibrated views. Check for trunks, facades, and occlusions before selecting a location.')
  (a.output/'review.json').write_text(json.dumps(report,indent=2)+'\n');print(dict(logs=len(source_counts),areas=len(records),views=sum(len(q['views'])for q in records),candidates=sum(source_counts.values()),sheets=(len(records)+1)//2),flush=True)
 if __name__=='__main__':main()

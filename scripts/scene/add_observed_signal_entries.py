@@ -1,8 +1,4 @@
-"""Add signal entries using an observed state or a source timing program.
-
-Create signal IDs, lane references, and a runtime manifest using the native
-interval and lane-offset conventions of traffic_signals.
-"""
+"""Add signal entries using an observed state or a source timing program."""
 import argparse
 from copy import deepcopy
 import json
@@ -16,7 +12,6 @@ from scripts.scene.transfer_native_signals import _station
 
 
 def entry_program(conditions):
-    """Return one unchanged source program and its reviewed approach bindings."""
     entries = conditions['entries']
     if 'source_program' in conditions:
         program = deepcopy(conditions['source_program'])
@@ -35,17 +30,12 @@ def entry_program(conditions):
     states = ''.join(colors[e['observed_state']] for e in entries)
     program = dict(id=observation['id'], program_id='snapshot_hold',
         type='observed_snapshot_hold', offset_s=0., phases=[dict(duration_s=1., state=states)],
-        scope='The one-second repeat holds the observed state. It is a simulation snapshot parameter, not a measured phase duration or cycle.',
+        scope='A one-second repeat holds the observed signal state for a snapshot. Phase duration is unknown.',
         observation=observation)
     return program, [([i], [e['observed_state']]) for i, e in enumerate(entries)], True
 
 
 def entry_stations(metadata, lane_id, movement_ids, roads, entry):
-    """Resolve default external entries or an explicitly reviewed source station.
-
-    A source approach retained inside several native movements receives one
-    logical signal with references on every retained branch at that station.
-    """
     selected = entry.get('native_source_station')
     if selected is None:
         span = _approach_interval(metadata, lane_id,
@@ -83,7 +73,8 @@ def compile_observed(scene, metadata, navigation, conditions, output):
     roads = {int(r.get('id')): r for r in root.findall('road')}
     junctions = {int(j.get('id')): j for j in root.findall('junction')}
     physical = {int(j['id']): j for j in metadata['physical_junctions']}
-    lanes = {lane['id']: lane for lane in scene['lanes']}
+    lanes = {lane['id']: lane for lane in scene.get('fusion_map', {}).get('lanes', [])}
+    lanes.update({lane['id']: lane for lane in scene['lanes']})
     native = carla.Map('observed_signal_entries', navigation.read_text())
     ids = {e.get('id') for e in root.findall('road/signals/signal')}
     controllers = {e.get('id') for e in root.findall('controller')}
@@ -95,13 +86,14 @@ def compile_observed(scene, metadata, navigation, conditions, output):
     program_id = program['id']
     for index, entry in enumerate(selected):
         source_indices, phase_states = phase_bindings[index]
+        entry_observation = entry.get('observation', observation)
         lane_id = entry['source_lane_id']
         lane = lanes[lane_id]
         jid = int(entry['junction_id'])
         junction = physical[jid]
         if lane_id not in junction['incoming_lane_ids']:
             raise ValueError('Selected lane is not an incoming source path: ' + lane_id)
-        if not any(observation['log_id'] in row['source']
+        if not any(entry_observation['log_id'] in row['source']
                    for row in lane['source_observations']):
             raise ValueError('Selected approach lacks the observation log: ' + lane_id)
         sid, cid = str(entry['signal_id']), str(entry['controller_id'])
@@ -122,9 +114,18 @@ def compile_observed(scene, metadata, navigation, conditions, output):
             wp = native.get_waypoint_xodr(rid, native_lane, station)
             if wp is None or not movement_ids:
                 raise ValueError('Selected source entry has no native approach')
+            branch_review = None
             if explicit:
-                if wp.lane_type != carla.LaneType.Driving or (wp.is_junction and wp.junction_id != jid):
-                    raise ValueError('Explicit source station requires a Driving waypoint in its reviewed junction')
+                branch_review = next((r for r in entry.get('native_branch_reviews', [])
+                    if int(r['road_id']) == rid and int(r['xodr_lane_id']) == native_lane), None)
+                if wp.is_junction and wp.junction_id != jid:
+                    raise ValueError('Explicit source station is outside its reviewed junction')
+                if wp.lane_type != carla.LaneType.Driving and not (
+                    branch_review and branch_review['lane_type'] == str(wp.lane_type)
+                    and branch_review['evidence']):
+                    raise ValueError('Non-Driving source branch requires its explicit native lane-type review')
+                if branch_review and branch_review['lane_type'] != str(wp.lane_type):
+                    raise ValueError('Reviewed native branch lane type differs from the actual waypoint')
             elif wp.is_junction:
                 raise ValueError('Selected source entry has no external native approach')
             p = wp.transform.location
@@ -137,6 +138,7 @@ def compile_observed(scene, metadata, navigation, conditions, output):
                 reference_t_m=_lane_center_t(native, road, native_lane, station),
                 position_local_xyz=[p.x, -p.y, p.z], heading_rad=heading,
                 movement_road_ids=movement_ids,
+                native_lane_type=str(wp.lane_type),
                 native_trigger_supported=wp.lane_type == carla.LaneType.Driving,
                 source_signal_id=program_id, source_link_indices=source_indices,
                 phase_states=phase_states,
@@ -146,6 +148,8 @@ def compile_observed(scene, metadata, navigation, conditions, output):
             if explicit:
                 approach['native_source_station'] = deepcopy(entry['native_source_station'])
                 approach['source_station_mapping'] = deepcopy(span)
+                if branch_review:
+                    approach['native_branch_review'] = deepcopy(branch_review)
             approaches.append(approach)
             if not snapshot_only:
                 approach['source_lane_id'] = entry['source_control_lane_id']
@@ -153,16 +157,12 @@ def compile_observed(scene, metadata, navigation, conditions, output):
             if signals is None:
                 signals = ET.SubElement(road, 'signals')
             if branch == 0:
-                # The native opt-in keeps measured entries inside compiled
-                # movement roads at this source station, including references.
                 name = ('MAP_SourceStation_' if explicit else 'MAP_Observed_') + sid
                 signal = ET.SubElement(signals, 'signal', id=sid, name=name,
                     s=str(station), t=str(approach['reference_t_m']),
                     orientation='+' if native_lane < 0 else '-', dynamic='yes',
                     zOffset='0', country='OpenDRIVE', type='1000001', subtype='-1',
                     value='-1', height='1.2', width='0.5', hOffset='0', pitch='0', roll='0')
-                # This is the logical actor anchor. Source-measured head components
-                # are installed independently, with stock mast geometry hidden.
                 ET.SubElement(signal, 'positionInertial', x=str(p.x), y=str(-p.y),
                     z=str(p.z), hdg=str(heading), pitch='0', roll='0')
             else:
@@ -177,7 +177,7 @@ def compile_observed(scene, metadata, navigation, conditions, output):
         bindings.append(dict(signal_id=sid, controller_id=cid, junction_id=jid,
             source_signal_id=program_id, phase_states=phase_states,
             observed_head=entry['head'], approaches=approaches,
-            source_observation=observation))
+            source_observation=entry_observation))
         primary = approaches[0]
         location = primary['position_local_xyz']
         heading = primary['heading_rad']
@@ -186,7 +186,6 @@ def compile_observed(scene, metadata, navigation, conditions, output):
             rotation_carla_deg=[0., 90.-math.degrees(heading), 0.],
             source_lane_id=lane_id, approach_heading_local_rad=heading,
             observed_head=entry['head']))
-    # Compare affected XML subtrees after removing the added entries.
     for rid, original in before_roads.items():
         copy = deepcopy(roads[rid]); container = copy.find('signals')
         for element in list(container):
@@ -233,7 +232,7 @@ def compile_observed(scene, metadata, navigation, conditions, output):
         added_controller_ids=created_controllers, affected_road_ids=sorted(before_roads),
         source_road_geometry_topology_permissions_unchanged=True,
         source_junction_connections_unchanged=True, native_reference_checks=checks,
-        scope='Explicit observed-source control additions only; unchanged complete road compiler review remains a separate dependency.')
+        scope='Additional traffic controls from the graph. Review the complete compiled network separately.')
     (output/'roads.xodr').write_text(text)
     (output/'signal_bindings.json').write_text(json.dumps(manifest, indent=2)+'\n')
     (output/'review.json').write_text(json.dumps(review, indent=2)+'\n')

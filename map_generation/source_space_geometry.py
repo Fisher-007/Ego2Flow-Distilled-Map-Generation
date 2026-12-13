@@ -1,17 +1,23 @@
-"""Realize an Agent-selected shared passage from its retained source axis."""
+"""Build a shared passage along its source centerline."""
 from copy import deepcopy
 import numpy as np
 import shapely
 
 
 def declared_shared_lane(tags):
-    """Read an explicit single physical lane shared by both directions."""
     return (tags.get('lanes') == '1' and tags.get('lanes:both_ways') == '1'
             and tags.get('oneway', 'no') not in ('yes', '1', '-1'))
 
 
+def two_way_left_turn_lane(tags):
+    if (tags.get('lanes:both_ways') != '1' or tags.get('turn:lanes:both_ways') != 'left'
+            or tags.get('oneway') in ('yes', 'true', '1', '-1')):
+        return None
+    keys = ('lanes', 'lanes:forward', 'lanes:backward', 'lanes:both_ways', 'turn:lanes:both_ways')
+    return {key: tags[key] for key in keys if key in tags}
+
+
 def displace_xy(points, center_xy, displacement_xy, radius_m):
-    """The same compact spatial field for navigation and dependent surfaces."""
     points=np.asarray(points,float).copy()
     t=np.clip(np.linalg.norm(points[:,:2]-np.asarray(center_xy),axis=1)/radius_m,0,1)
     weight=(1-t)**4*(1+4*t)
@@ -20,12 +26,6 @@ def displace_xy(points, center_xy, displacement_xy, radius_m):
 
 
 def deform_inferred_neighborhood(lanes, center_xy, displacement_xy, radius_m):
-    """Apply one smooth spatial displacement to connected inferred geometry.
-
-    Equal shared endpoints receive the same displacement. Source identities,
-    permissions and observed AV2 geometry stay fixed; the caller reviews the
-    source space and checks vehicle clearance before compiling the candidate.
-    """
     output=[];changed={}
     center=np.asarray(center_xy,float);delta=np.asarray(displacement_xy,float)
     for original in lanes:
@@ -44,12 +44,6 @@ def deform_inferred_neighborhood(lanes, center_xy, displacement_xy, radius_m):
 
 
 def share_inferred_passage(lanes, source_axis, source_way_id, width_m):
-    """Fit both inferred directions to one passage and carry their end shifts.
-
-    The caller selects this representation after reviewing source space.
-    Original source tags, observed lanes and external neighboring roads stay
-    fixed. Connected inferred movements absorb the changed entry/exit poses.
-    """
     before={l['id']:l for l in lanes};after=dict(before)
     axis=shapely.LineString(np.asarray(source_axis)[:,:2]);changed={}
     selected=[k for k,l in before.items() if l.get('source')=='osm_sumo'
@@ -70,8 +64,6 @@ def share_inferred_passage(lanes, source_axis, source_way_id, width_m):
         for field in ['boundary_shape','parametric_xy_segments','left_boundary','right_boundary']:
             lane.pop(field,None)
         after[key]=lane;changed[key]=dict(start_delta_xy_m=delta[0].tolist(),end_delta_xy_m=delta[-1].tolist())
-    # Source internal movements have identified external entry/exit parents.
-    # A common offset at each endpoint preserves their source adjacency.
     predecessors={k:[] for k in before}
     for key,lane in before.items():
         for target in lane['successors']:
@@ -84,8 +76,6 @@ def share_inferred_passage(lanes, source_axis, source_way_id, width_m):
         children=[p for p in original['successors'] if p in selected]
         if not parents and not children:continue
         if parents and children:
-            # Opposing inferred directions share one narrow endpoint. The
-            # importer-created forward U-turn has no car-sized turning area.
             a=np.asarray(before[parents[0]]['centerline']);b=np.asarray(before[children[0]]['centerline'])
             u=a[-1,:2]-a[-2,:2];v=b[1,:2]-b[0,:2]
             if u@v/(np.linalg.norm(u)*np.linalg.norm(v))<-.9:

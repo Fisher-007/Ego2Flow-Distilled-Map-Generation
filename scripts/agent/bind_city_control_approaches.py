@@ -1,8 +1,4 @@
-"""Apply reviewed control-to-source relations to the existing evidence graph.
-
-Selections identify source approaches. Native realization resolves those source
-IDs through the current compiler mapping and verifies actual stop behavior.
-"""
+"""Link traffic controls to incoming lanes in the graph."""
 import argparse
 import json
 from pathlib import Path
@@ -40,7 +36,7 @@ def bind(graph, evidence, selection):
             intersection_scope=decision['intersection_scope'], pending=decision['pending']))
     return graph, dict(observations=len(reports), bound_observations=sum(bool(r['controlled_source_lane_ids']) for r in reports),
         distinct_source_approaches=len(groups), approach_signs=groups, controls=reports,
-        scope='Reviewed source control relations; duplicate sign heads share an approach. Native stop realization and any all-way expansion remain separate checks.')
+        scope='Approach assignments for duplicate sign heads. Check native stop behavior and all-way stops separately.')
 
 
 def main():

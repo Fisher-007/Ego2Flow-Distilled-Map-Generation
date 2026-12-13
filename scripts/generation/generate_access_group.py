@@ -23,7 +23,6 @@ def model_input(condition,cfg):
     local=(mutable_points-center)@rotation.T
     frame_method='Original route-aligned source frame'
     if np.abs(local).max()>=cfg.fov/2-.01:
-        # Rotate the conditioning frame to fit the model field of view.
         trials=[]
         for candidate in angle+np.deg2rad(np.arange(180)):
             matrix=np.array([[np.cos(candidate),-np.sin(candidate)],[np.sin(candidate),np.cos(candidate)]])

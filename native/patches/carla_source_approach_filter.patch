@@ -1,0 +1,173 @@
+--- a/Unreal/CarlaUE4/Plugins/Carla/Source/Carla/Traffic/TrafficLightComponent.h
++++ b/Unreal/CarlaUE4/Plugins/Carla/Source/Carla/Traffic/TrafficLightComponent.h
+@@ -76,7 +76,8 @@
+
+   void GenerateTrafficLightBox(
+       const FTransform BoxTransform,
+-      const FVector BoxSize);
++      const FVector BoxSize,
++      const TArray<FIntVector> &SourceLaneKeys);
+
+   UPROPERTY(Category = "Traffic Light", EditAnywhere)
+   ETrafficLightState LightState;
+@@ -90,6 +91,13 @@
+   UPROPERTY(Category = "Traffic Light", VisibleAnywhere)
+   UTrafficLightController *TrafficLightController = nullptr;
+
++  bool bFilterSourceApproach = false;
++  float SourceApproachMinimumDot = 0.f;
++  float SourceApproachUpstreamMeters = 20.f;
++  const carla::road::Map *SourceApproachMap = nullptr;
++  TMap<UPrimitiveComponent*, TArray<FIntVector>> SourceApproachLanes;
++  TMap<AWheeledVehicleAIController*, TArray<UPrimitiveComponent*>> SourceApproachEntries;
++
+   // Vehicles that have entered the trigger box of the traffic light
+   UPROPERTY()
+   TArray<AWheeledVehicleAIController*> Vehicles;
+--- a/Unreal/CarlaUE4/Plugins/Carla/Source/Carla/Traffic/TrafficLightComponent.cpp
++++ b/Unreal/CarlaUE4/Plugins/Carla/Source/Carla/Traffic/TrafficLightComponent.cpp
+@@ -27,6 +27,19 @@
+ void UTrafficLightComponent::InitializeSign(const carla::road::Map &Map)
+ {
+   const double epsilon = 0.00001;
++  bFilterSourceApproach = GetOwner()->ActorHasTag(TEXT("MAP_FilterSourceApproach"));
++  SourceApproachMap = &Map;
++  float MaximumHeadingDegrees = 45.f;
++  for (const FName &Tag : GetOwner()->Tags)
++  {
++    FString Key, Value;
++    if (Tag.ToString().Split(TEXT("="), &Key, &Value))
++    {
++      if (Key == TEXT("MAP_ApproachHeadingDeg")) MaximumHeadingDegrees = FCString::Atof(*Value);
++      if (Key == TEXT("MAP_ApproachUpstreamM")) SourceApproachUpstreamMeters = FCString::Atof(*Value);
++    }
++  }
++  SourceApproachMinimumDot = FMath::Cos(FMath::DegreesToRadians(MaximumHeadingDegrees));
+
+   const auto* Signal = GetSignal(Map);
+   const bool PreserveSourceStation = Signal != nullptr &&
+@@ -63,6 +76,32 @@
+
+         if(Map.GetLane(signal_waypoint).GetType() != cr::Lane::LaneType::Driving)
+           continue;
++
++        TArray<FIntVector> SourceLaneKeys;
++        if (bFilterSourceApproach)
++        {
++          std::vector<std::pair<carla::road::element::Waypoint, double>> Pending;
++          Pending.emplace_back(signal_waypoint, 0.0);
++          for (size_t Index = 0; Index < Pending.size(); ++Index)
++          {
++            const auto Waypoint = Pending[Index].first;
++            const double Traversed = Pending[Index].second;
++            const auto &Lane = Map.GetLane(Waypoint);
++            if (Lane.GetType() != cr::Lane::LaneType::Driving) continue;
++            const FIntVector Key(Waypoint.road_id, Waypoint.section_id, Waypoint.lane_id);
++            if (SourceLaneKeys.Contains(Key)) continue;
++            SourceLaneKeys.Add(Key);
++            const double RelativeS = Waypoint.s - Lane.GetDistance();
++            const double ToPrevious = Lane.IsPositiveDirection()
++                ? RelativeS : Lane.GetLength() - RelativeS;
++            const double NextDistance = Traversed + FMath::Max(0.0, ToPrevious);
++            if (NextDistance < SourceApproachUpstreamMeters)
++            {
++              for (const auto &Previous : Map.GetPredecessors(Waypoint))
++                Pending.emplace_back(Previous, NextDistance);
++            }
++          }
++        }
+
+         // Get 50% of the half size of the width of the lane
+         float BoxWidth = static_cast<float>(
+@@ -94,16 +133,24 @@
+         {
+           BoxTransform = LargeMapManager->GlobalToLocalTransform(BoxTransform);
+         }
+-        GenerateTrafficLightBox(BoxTransform, FVector(100*BoxLength, 100*BoxWidth, 100*BoxHeight));
++        GenerateTrafficLightBox(BoxTransform, FVector(100*BoxLength, 100*BoxWidth, 100*BoxHeight), SourceLaneKeys);
+       }
+     }
+   }
+ }
+
+ void UTrafficLightComponent::GenerateTrafficLightBox(const FTransform BoxTransform,
+-    const FVector BoxSize)
++    const FVector BoxSize, const TArray<FIntVector> &SourceLaneKeys)
+ {
+   UBoxComponent* BoxComponent = GenerateTriggerBox(BoxTransform, BoxSize);
++  if (bFilterSourceApproach)
++  {
++    SourceApproachLanes.Add(BoxComponent, SourceLaneKeys);
++    FString Keys;
++    for (const FIntVector &Key : SourceLaneKeys) Keys += Key.ToString() + TEXT(";");
++    UE_LOG(LogCarla, Log, TEXT("Source approach signal %s lanes %s min_dot %.6f upstream_m %.3f"),
++        *GetSignId(), *Keys, SourceApproachMinimumDot, SourceApproachUpstreamMeters);
++  }
+   BoxComponent->OnComponentBeginOverlap.AddDynamic(this, &UTrafficLightComponent::OnBeginOverlapTriggerBox);
+   BoxComponent->OnComponentEndOverlap.AddDynamic(this, &UTrafficLightComponent::OnEndOverlapTriggerBox);
+   AddEffectTriggerVolume(BoxComponent);
+@@ -125,7 +172,8 @@
+
+   for (auto Controller : Vehicles)
+   {
+-    if (Controller != nullptr)
++    if (Controller != nullptr && (!bFilterSourceApproach ||
++        Controller->GetTrafficLight() == Cast<ATrafficLightBase>(GetOwner())))
+     {
+       Controller->SetTrafficLightState(LightState);
+     }
+@@ -179,8 +227,33 @@
+         Cast<AWheeledVehicleAIController>(Vehicle->GetController());
+     if (VehicleController)
+     {
++      if (bFilterSourceApproach)
++      {
++        FVector GlobalLocation = Vehicle->GetActorLocation();
++        if (ALargeMapManager *LargeMap = UCarlaStatics::GetLargeMapManager(GetWorld()))
++          GlobalLocation = LargeMap->LocalToGlobalLocation(GlobalLocation);
++        const auto NativeLane = SourceApproachMap->GetClosestWaypointOnRoad(
++            carla::geom::Location(GlobalLocation), static_cast<int32_t>(cr::Lane::LaneType::Driving));
++        const auto *Allowed = SourceApproachLanes.Find(OverlappedComp);
++        const FIntVector Key = NativeLane
++            ? FIntVector(NativeLane->road_id, NativeLane->section_id, NativeLane->lane_id)
++            : FIntVector(-1, -1, 0);
++        const bool LaneMatches = Allowed && NativeLane && Allowed->Contains(Key);
++        const float HeadingDot = FVector::DotProduct(
++            Vehicle->GetActorForwardVector().GetSafeNormal2D(),
++            OverlappedComp->GetForwardVector().GetSafeNormal2D());
++        const bool Accepted = LaneMatches && HeadingDot >= SourceApproachMinimumDot;
++        UE_LOG(LogCarla, Log, TEXT("Source approach entry signal %s vehicle %s accepted %d lane_match %d heading_dot %.6f lane %s"),
++            *GetSignId(), *Vehicle->GetName(), Accepted, LaneMatches, HeadingDot, *Key.ToString());
++        if (!Accepted) return;
++        SourceApproachEntries.FindOrAdd(VehicleController).AddUnique(OverlappedComp);
++        Vehicles.AddUnique(VehicleController);
++      }
++      else
++      {
++        Vehicles.Add(VehicleController);
++      }
+       VehicleController->SetTrafficLightState(LightState);
+-      Vehicles.Add(VehicleController);
+       VehicleController->SetTrafficLight(Cast<ATrafficLightBase>(GetOwner()));
+     }
+   }
+@@ -198,6 +271,19 @@
+         Cast<AWheeledVehicleAIController>(Vehicle->GetController());
+     if (VehicleController)
+     {
++      if (bFilterSourceApproach)
++      {
++        auto *Entered = SourceApproachEntries.Find(VehicleController);
++        if (!Entered || !Entered->Contains(OverlappedComp)) return;
++        if (OverlappedComp->IsOverlappingActor(Vehicle)) return;
++        Entered->Remove(OverlappedComp);
++        if (Entered->Num() != 0) return;
++        SourceApproachEntries.Remove(VehicleController);
++        Vehicles.Remove(VehicleController);
++        if (VehicleController->GetTrafficLight() != Cast<ATrafficLightBase>(GetOwner())) return;
++        UE_LOG(LogCarla, Log, TEXT("Source approach release signal %s vehicle %s"),
++            *GetSignId(), *Vehicle->GetName());
++      }
+       VehicleController->SetTrafficLightState(ETrafficLightState::Green);
+       VehicleController->SetTrafficLight(nullptr);
+       Vehicles.Remove(VehicleController);

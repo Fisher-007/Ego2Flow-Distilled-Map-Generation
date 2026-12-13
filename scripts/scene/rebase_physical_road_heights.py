@@ -1,8 +1,4 @@
-"""Transfer native elevation changes to source-owned physical surfaces.
-
-Retained XY and triangulation receive corresponding native height deltas.
-Closure heights interpolate the deltas of their two parent surfaces.
-"""
+"""Transfer native elevation changes to source-owned physical surfaces."""
 import argparse,json
 from copy import deepcopy
 from pathlib import Path
@@ -22,7 +18,6 @@ def source_ids(mesh):
     return keys-{None}
 
 def sample_native_interval(native, mesh, road_length, step=.5, knots=()):
-    """Sample an actual mapped native lane interval, including packed lane IDs."""
     from map_generation.packed_surfaces import strip_mesh
     low, high = mesh['native_interval_m']
     grid = np.unique(np.r_[np.linspace(low, high, max(3, int(np.ceil((high-low)/step))+1)),
@@ -45,13 +40,6 @@ def sample_native_interval(native, mesh, road_length, step=.5, knots=()):
 
 
 def sample_grouped_interval(native, mesh, section, road_length):
-    """Carry measured native Z on the retained grouped cross-section stations.
-
-    Packed physical boundaries retain source transverse heights and are not the
-    same XY polygon as the native reference lane. For an elevation-only revision,
-    sample the same native lane/station before and after on the original physical
-    support. Subtraction preserves its existing transverse shape and contact cuts.
-    """
     from map_generation.packed_surfaces import strip_mesh
     parts = section.get('native_sections', [dict(
         road_id=section['source_lanes'][0]['road_id'], start_m=0., end_m=section['length_m'])])
@@ -110,13 +98,6 @@ def sample_owned(mesh,xy,tolerance):
     return z,int(missing.sum()),maximum
 
 def sample_owned_change(old, new, points, tolerance):
-    """Follow the original 3D support through a native elevation-only change.
-
-    A source strip can overlap itself in XY. Independently taking its old and
-    new highest planes can select different cross sections and corrupt the
-    transferred height. Match the retained point to its original native plane,
-    then interpolate the corresponding native vertex-height difference there.
-    """
     delta,xy_error=native_height_delta(old,new)
     values,diagnostic=sample_changes(dict(vertices=points),mesh_triangles(old),delta)
     maximum=diagnostic['maximum_native_support_distance_m']
@@ -126,7 +107,6 @@ def sample_owned_change(old, new, points, tolerance):
 
 
 def closure_parent_delta(mesh, original, updated):
-    """Interpolate parent deltas across the retained connecting footprint."""
     xy=np.asarray(mesh['vertices'],float)[:,:2]
     values=[];distances=[];remeshed=[]
     for side in ('from','to'):
@@ -208,7 +188,6 @@ def rebase(roads,previous,current,revision,tolerance=1e-4):
     closure_pending=[]
     for mesh in closures:
         parents={mesh['from_mesh_id'],mesh['to_mesh_id']}
-        # Resolve consumed parents through their recorded shared-floor lineage.
         replacements={}
         for key in parents-original.keys():
             owners={k for k in pending_ids
@@ -239,7 +218,7 @@ def rebase(roads,previous,current,revision,tolerance=1e-4):
         unmodified_meshes_exact=exact_outside,all_physical_xy_and_faces_exact=xy_faces,
         source_boundary_tolerance_m=tolerance,
         maximum_closure_contact_delta_disagreement_m=max((r.get('parent_contact_delta',{}).get('maximum_coincident_delta_disagreement_m',0)for r in records),default=0),
-        scope='Only ordinary retained source meshes updated. Reported common floors, bridge clearance, terrain, native support and driving remain dependent validation.')
+        scope='Updated road meshes. Recheck shared pavement, bridge clearance, terrain contact, and driving.')
     report['transfer_passed']=report['observed_AV2_exact'] and exact_outside and xy_faces and report['maximum_closure_contact_delta_disagreement_m']<=tolerance
     result['native_height_rebase']=report
     return result,report

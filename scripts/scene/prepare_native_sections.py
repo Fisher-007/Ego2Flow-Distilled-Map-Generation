@@ -1,8 +1,4 @@
-"""Compile independent lane sections in parallel and retain native feedback.
-
-The resulting section cache is consumed by pack_lane_groups; junction tails and
-whole-network directed topology are checked during that subsequent assembly.
-"""
+"""Compile independent lane sections in parallel and retain native feedback."""
 import argparse
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
@@ -10,6 +6,7 @@ import json
 from pathlib import Path
 import xml.etree.ElementTree as ET
 from scenariogeneration import xodr
+from map_generation.access_fusion import restore_partition_boundaries
 from map_generation.lane_chains import concatenate_lanes
 from map_generation.lane_sections import compile_section,common_source_interval
 from map_generation.road_builder import fit_lane,arc_station_to_chord
@@ -53,7 +50,7 @@ def main():
     for name in ['scene','roads','groups','output']:p.add_argument('--'+name,type=Path,required=True)
     p.add_argument('--intervals',type=Path,help='Agent-selected source-chain intervals; omitted groups keep their complete common cap interval')
     p.add_argument('--workers',type=int,default=1);p.add_argument('--sample-step',type=float,default=.03)
-    a=p.parse_args();scene=json.loads(a.scene.read_text());lanes={l['id']:l for l in scene['fusion_map']['lanes']}
+    a=p.parse_args();scene=restore_partition_boundaries(json.loads(a.scene.read_text()));lanes={l['id']:l for l in scene['fusion_map']['lanes']}
     mapping=json.loads((a.roads/'road_lane_ids.json').read_text());groups=json.loads(a.groups.read_text())['groups']
     selected=json.loads(a.intervals.read_text())['sections'] if a.intervals else []
     intervals={tuple(map(tuple,row['source_lane_ids'])):row['reference_interval_m'] for row in selected}

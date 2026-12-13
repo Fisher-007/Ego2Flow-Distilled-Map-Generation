@@ -1,8 +1,4 @@
-"""Pack parallel source approaches into native multi-lane roads.
-
-Inputs contain left-to-right lane groups sharing junction endpoints or
-open map boundaries. Movements use their retained source intervals.
-"""
+"""Pack parallel source approaches into native multi-lane roads."""
 import argparse
 from copy import deepcopy
 import json
@@ -10,12 +6,14 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 import numpy as np
 from scenariogeneration import xodr
+from map_generation.access_fusion import restore_partition_boundaries
 from map_generation.lane_sections import compile_section,normal_at,common_source_interval,marking_at,intersect_boundary
 from map_generation.lane_chains import concatenate_lanes
 from map_generation.road_builder import fit_lane,chord_station_to_arc,arc_station_to_chord,make_road,bridge_geometry
 
 
 def pack(scene, original, groups, output, margin=None, center_mode='boundaries', spacing=.1, section_cache=None, section_intervals=None):
+    scene = restore_partition_boundaries(scene)
     if margin is not None and section_intervals:
         raise ValueError('Select source intervals or a diagnostic margin, not both')
     selected_intervals={tuple(map(tuple,row['source_lane_ids'])):row['reference_interval_m']
@@ -148,7 +146,6 @@ def pack(scene, original, groups, output, margin=None, center_mode='boundaries',
             if any(p[0]==key for p in pieces):geometries[key]=bridge_geometry(first,second)
         if any(end<=start for _,start,end in pieces):raise ValueError('Shared cut reverses a retained movement interval')
         road=make_road(rid,pieces,geometries,meta['allowed_classes'],meta['speed_mps'],meta['junction_id'])
-        # Preserve external endpoints when source labels refer to internal movement intervals.
         def retained_endpoint(link):
             element=elements[rid]
             road_link=element.find('link/'+link)
@@ -165,7 +162,6 @@ def pack(scene, original, groups, output, margin=None, center_mode='boundaries',
             if key in lanes and (not path or path[-1]!=key):path.append(key)
         mapping['roads'][old_rid]['source_lane_path']=path
         rebuilt.append(rid)
-    # Build packed-junction movements from retained endpoint tails and source bridges.
     next_id=max(elements)+1
     for edge in direct_edges:
         a,b=edge['source'],edge['target'];jid=edge['junction_id']
@@ -210,7 +206,6 @@ def pack(scene, original, groups, output, margin=None, center_mode='boundaries',
     position=next((i for i,e in enumerate(root) if e.tag=='junction'),len(root))
     for _,element in sorted(replacements.items()):
         root.insert(position,element);position+=1
-    # Rebuild station mappings for affected movements.
     for key,spans in mapping['lane_to_road_intervals'].items():
         mapping['lane_to_road_intervals'][key]=[s for s in spans if s['road_id'] not in removed and s['road_id'] not in rebuilt]
     for key,span in group_spans.items():mapping['lane_to_road_intervals'][key].append(span)
@@ -224,8 +219,6 @@ def pack(scene, original, groups, output, margin=None, center_mode='boundaries',
     for spans in mapping['lane_to_road_intervals'].values():spans.sort(key=lambda r:(r['source_s_start_m'],r['road_id'],r['lane_id']))
     previous_sections=mapping.get('grouped_sections',[])
     previous_splits=mapping.get('return_road_splits',[])
-    # New endpoint unions can also turn an existing packed section into a
-    # return road; split every affected section using its retained definition.
     mapping['grouped_sections']=previous_sections+sections
     split_return_roads(root,mapping)
     mapping['return_road_splits']=previous_splits+mapping['return_road_splits']
@@ -243,11 +236,6 @@ def pack(scene, original, groups, output, margin=None, center_mode='boundaries',
 
 
 def split_return_roads(root,mapping):
-    """Avoid CARLA reverse-entry links when a road has the same end junction.
-
-    Two consecutive native road IDs represent the same observed corridor.
-    Its first road owns the junction entry and its second owns the exit.
-    """
     elements={int(e.get('id')):e for e in root.findall('road')}
     next_id=max(elements)+1;records=[]
     for section in mapping['grouped_sections']:
@@ -295,7 +283,6 @@ def split_return_roads(root,mapping):
 
 
 def review_compiled(scene,original,output,mapping=None):
-    """Recheck an existing packed map after a targeted encoding correction."""
     if mapping is None:mapping=json.loads((output/'road_lane_ids.json').read_text())
     previous=json.loads((original/'road_lane_ids.json').read_text())
     incoming_map={}
@@ -318,7 +305,6 @@ def review_compiled(scene,original,output,mapping=None):
     def identity(wp):return incoming_map.get(wp.road_id,(wp.road_id,wp.lane_id))
     def terminal_segment(a,b):
         return (a.road_id,a.lane_id)==(b.road_id,b.lane_id) and abs(a.s-b.s)>1e-4
-    # Distinguish terminal-lane interior samples from successor edges.
     from map_generation.native_topology import topology_with_non_driving
     previous_topology,before_types=topology_with_non_driving(before,original/'roads.xodr')
     current_topology,after_types=topology_with_non_driving(after,output/'roads.xodr')
@@ -362,7 +348,8 @@ def review_compiled(scene,original,output,mapping=None):
     report['passed'] &= expected==actual and not terminal_continuations
     rebuilt=[int(key) for key,meta in mapping['roads'].items() if meta['kind']=='movement' and meta!=previous['roads'].get(key)]
     report.update(group_count=len(mapping['grouped_sections']),source_group_lane_count=len(incoming_map),rebuilt_movement_roads=rebuilt,
-        source_network=str(original),scope='Source-supported grouped approaches and all retained junction branches. Open fixture ends remain explicit; whole-city corridor and traffic checks are separate.')
+        source_network=str(original),scope='Grouped approaches and junction branches with open ends recorded for corridor '
+                                           'and traffic checks.')
     (output/'review.json').write_text(json.dumps(report,indent=2)+'\n')
     return report
 
@@ -407,8 +394,6 @@ def review_native(scene,mapping,path):
             lateral.append(dict(**entry,max_centerline_xy_error_m=max(values),missing_neighbors=bad,
                 max_boundary_xy_error_m=max(boundary_errors),permission_errors=permission_errors,
                 max_compiled_center_xy_error_m=max(compiled_center_errors),native_centers_outside_source_polygon=outside))
-    # Every retained source edge must have a native continuation with its
-    # actual lane ID, including edges represented within one movement road.
     spans=mapping['lane_to_road_intervals']
     for a,lane in lanes.items():
         for b in lane['successors']:

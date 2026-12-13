@@ -54,7 +54,7 @@ def main():
                   source_selection_unchanged=True, dem=config['sources']['terrain_dem'],
                   vertical_alignment=scene['terrain']['alignment'],
                   requested_grid_dem_fraction=scene['terrain']['coverage']['requested_grid_dem_fraction'],
-                  scope='Source input support only; no generated candidate or quality diagnostic selects the domain.')
+                  scope='Terrain extent determined by source coverage.')
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output/'scene.json').write_text(json.dumps(scene, separators=(',', ':'), allow_nan=False)+'\n')
     (args.output/'source_support.json').write_text(json.dumps(report, indent=2)+'\n')

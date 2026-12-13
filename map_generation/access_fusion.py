@@ -1,9 +1,5 @@
-"""Reconnect source approaches to observed AV2 road stations.
-
-Directed OSM/SUMO paths supply vehicle permissions; lane splits retain source
-geometry and longitudinal connections.
-"""
-from collections import defaultdict
+"""Reconnect source approaches to observed AV2 road stations."""
+from collections import defaultdict, deque
 from copy import deepcopy
 import heapq
 from itertools import count
@@ -23,12 +19,73 @@ def section(points, start, end):
     return np.vstack([station_xyz(points,start),inside,station_xyz(points,end)])
 
 
-def missing_source_branches(scene):
-    """Expose partially retained source forks for evidence review.
+def source_edge_sections(lane, start, end):
+    length = LineString(lane['centerline']).length
+    edges = {}
+    if 'corridor_width_profile' in lane:
+        u, widths = np.asarray(lane['corridor_width_profile']).T
+        lo, hi = start / length, end / length
+        knots = np.r_[lo, u[(u > lo) & (u < hi)], hi]
+        values = np.interp(knots, u, widths)
+        edges['corridor_width_profile'] = np.column_stack(((knots - lo) / (hi - lo), values)).tolist()
+        edges['width_m'] = float(np.median(values))
+        edges['end_widths_m'] = [float(values[0]), float(values[-1])]
+    for key in ('left_boundary', 'right_boundary'):
+        if lane.get(key):
+            scale = LineString(lane[key]).length / length
+            edges[key] = section(lane[key], start * scale, end * scale).tolist()
+    return edges
 
-    Explicitly withdrawn inferred movements stay withdrawn. An access match
-    accounts for the actual first branch traversed in its source path.
-    """
+
+def restore_partition_boundaries(scene):
+    fused = scene.get('fusion_map', {})
+    partitions = [lane for lane in fused.get('lanes', []) if lane.get('source') == 'av2'
+                  and lane.get('native_source_interval') and lane.get('source_parent_interval_m')]
+    if not partitions:
+        return scene
+    parents = {lane['id']: lane for key in ('source_interval_original_lanes', 'av2_context', 'lanes')
+               for lane in scene.get(key, [])}
+    replaced = {}
+    for lane in partitions:
+        parent = parents.get(lane.get('source_parent_lane_id'))
+        if parent is None:
+            continue
+        span = np.asarray(lane['source_parent_interval_m'])
+        if lane.get('source_conflict_parent_interval_m'):
+            line = LineString(parent['centerline'])
+            stations = np.array([line.project(Point(p[:2])) for p in (
+                lane['centerline'][0], lane['centerline'][-1])])
+            shifted = span + lane['source_conflict_parent_interval_m'][0]
+            span = min((span, shifted), key=lambda s: np.max(abs(s-stations)))
+            if np.max(abs(span-stations)) > .01:
+                continue
+        target = source_edge_sections(parent, *span)
+        changes = {}
+        for key, points in target.items():
+            if not lane.get(key):
+                continue
+            current = LineString(lane[key])
+            ends = [Point(points[0][:2]), Point(points[-1][:2])]
+            if max(current.distance(point) for point in ends) > 1e-5:
+                surveyed = LineString(parent[key])
+                vertices = np.asarray(lane[key])
+                projected = [surveyed.interpolate(surveyed.project(Point(xy))).coords[0]
+                             for xy in vertices[:,:2]]
+                if np.allclose(vertices, projected, rtol=0., atol=1e-5):
+                    changes[key] = points
+                continue
+            a, b = (current.project(point) for point in ends)
+            if b > a and (a > 1e-5 or current.length - b > 1e-5):
+                changes[key] = section(lane[key], a, b).tolist()
+        if changes:
+            replaced[lane['id']] = dict(lane, **changes)
+    if not replaced:
+        return scene
+    lanes = [replaced.get(lane['id'], lane) for lane in fused['lanes']]
+    return dict(scene, fusion_map=dict(fused, lanes=lanes))
+
+
+def missing_source_branches(scene):
     fused=scene['fusion_map'];lanes={l['id']:l for l in fused['lanes']}
     originals={l['id']:l for l in scene['coarse_map']['lanes']}
     covered=defaultdict(set)
@@ -37,10 +94,12 @@ def missing_source_branches(scene):
         if row['direction']=='entry' and row['seam_id']in lanes and len(path)>1:
             covered[row['coarse_lane_id']].add(path[-2])
     for row in fused.get('source_access_review',{}).get('connections',[]):
-        if not row['incoming']:continue
+        if not row.get('source_path') or not row['incoming']:continue
         source=lanes.get(row['coarse_lane_id'],{}).get('source_lane_id')
         branch=next((k for k,_,_ in row['source_path'] if k!=source),None)
         if branch:covered[row['coarse_lane_id']].add(branch)
+    for key,branches in fused.get('reviewed_native_withdrawals',{}).get('retired_source_successors',{}).items():
+        covered[key].update(branches)
     retired=set();review=fused.get('inferred_movement_review',{})
     while review:
         for row in review.get('records',[]):retired.update(row['decision']['internal_source_lanes'])
@@ -65,8 +124,49 @@ def missing_source_branches(scene):
     return gaps
 
 
+def same_way_dead_ends(scene, missing_branches):
+    originals = {lane['id']:lane for lane in scene['coarse_map']['lanes']}
+    fused = {lane['id']:lane for lane in scene['fusion_map']['lanes']}
+    retained = defaultdict(list)
+    for lane in fused.values():
+        if lane['source']=='osm_sumo' and 'passenger' in lane['allowed_classes']:
+            retained[lane['source_lane_id']].append(lane)
+
+    evidence = []
+    for gap in missing_branches:
+        approach = fused[gap['coarse_lane_id']]
+        if any('passenger' in fused[target]['allowed_classes'] for target in approach['successors'] if target in fused):
+            continue
+        source = originals[approach['source_lane_id']]
+        way = source.get('edge_id','').partition('#')[0]
+        if not way.lstrip('-').isdigit() or source.get('internal'):
+            continue
+        pending = deque([(gap['source_branch_id'], [source['id']])])
+        seen = {source['id']}
+        while pending:
+            key, path = pending.popleft()
+            if key in seen:
+                continue
+            seen.add(key)
+            lane = originals[key]
+            if 'passenger' not in lane['allowed_classes']:
+                continue
+            path = [*path,key]
+            if lane.get('internal'):
+                pending.extend((target,path) for target in lane['successors'])
+                continue
+            if lane.get('edge_id','').partition('#')[0]!=way or not retained[key]:
+                continue
+            receiver = min(retained[key],key=lambda part:part['source_interval_m'][0])
+            start,end = approach['centerline'][-1],receiver['centerline'][0]
+            evidence.append(dict(from_lane=approach['id'],to_lane=receiver['id'],signed_osm_way=way,
+                source_path=path,from_enu_m=start,to_enu_m=end,
+                distance_xy_m=float(np.linalg.norm(np.asarray(end[:2])-start[:2])),
+                source_tags=source.get('source_tags',{}),receiving_source_station_m=receiver['source_interval_m'][0]))
+    return evidence
+
+
 def source_direction_conflicts(scene):
-    """Measure internal source stubs whose headings oppose both incident roads."""
     originals={l['id']:l for l in scene['coarse_map']['lanes']}
     predecessors=defaultdict(list)
     for lane in originals.values():
@@ -119,11 +219,9 @@ def restore_access(scene, options, reviewed_connections=None):
     retry_ports={(r['coarse_lane_id'],r['direction']=='into_fine') for r in reviewed_connections['unresolved']} if retry else None
 
     def search(part, incoming, branch=None):
-        # incoming means an original source approach enters an observed lane.
         start=part['source_interval_m'][1 if incoming else 0]
         serial=count();queue=[(0.,next(serial),part['source_lane_id'],start,[],set(part['allowed_classes']))]
         if branch is not None:
-            # Follow the missing source branch with its permissions.
             queue=[(0.,next(serial),branch,0. if incoming else original_lines[branch].length,
                     [(part['source_lane_id'],start,start)],set(part['allowed_classes']))]
         visited=set();found={}
@@ -135,7 +233,6 @@ def restore_access(scene, options, reviewed_connections=None):
             visited.add(state)
             line=original_lines[key];length=line.length
             lo,hi=(station,length) if incoming else (0.,station)
-            # Stop at the first retained road port to recover the missing interval.
             retained_ports=[]
             for existing in retained[key]:
                 if existing['id']==part['id']:continue
@@ -153,7 +250,6 @@ def restore_access(scene, options, reviewed_connections=None):
                 used=abs(s-station)
                 if travelled+used>max_distance:break
                 if blocking and used>=blocking[0]-1e-6:break
-                # Allow longitudinal room for the lateral transition.
                 if travelled+used<transition_length:continue
                 xyz=station_xyz(originals[key]['centerline'],s)
                 d=station_xyz(originals[key]['centerline'],min(length,s+1))-station_xyz(originals[key]['centerline'],max(0,s-1))
@@ -163,7 +259,6 @@ def restore_access(scene, options, reviewed_connections=None):
                     candidate=fine[i]
                     if shapes[i].length<1.:continue
                     motor_modes={'passenger','bus','delivery','truck','taxi'}
-                    # Require a mixed-use segment in the source path for bicycle-to-mixed-road access.
                     if (not common & motor_modes and candidate['lane_type']!='BIKE'
                             and not set(originals[key]['allowed_classes']) & motor_modes):continue
                     modes=common & set(candidate['allowed_classes'])
@@ -266,11 +361,7 @@ def restore_access(scene, options, reviewed_connections=None):
                 lane['id']=key+f':access_part:{next_part}';next_part+=1
             lane['centerline']=section(original['centerline'],start,end).tolist()
             lane['source_parent_lane_id']=key;lane['source_parent_interval_m']=[start,end]
-            # Existing fine boundaries remain in the source layer. Derived
-            # segments use their corresponding station ranges for rendering.
-            for field in ('left_boundary','right_boundary'):
-                bl=LineString(np.asarray(original[field])[:,:2]).length
-                lane[field]=section(original[field],start/length*bl,end/length*bl).tolist()
+            lane.update(source_edge_sections(original,start,end))
             lane['successors']=[];chain.append(lane)
         for a,b in zip(chain[:-1],chain[1:]):a['successors']=[b['id']]
         chain[-1]['successors']=original['successors'][:]
@@ -284,15 +375,12 @@ def restore_access(scene, options, reviewed_connections=None):
         path=r['source_path'] if incoming else list(reversed(r['source_path']))
         segments=[section(originals[k]['centerline'],min(a,b),max(a,b)) for k,a,b in path if abs(b-a)>.001]
         source=np.vstack(segments) if segments else np.asarray(part['centerline'])[[-1 if incoming else 0]]
-        # Blend the unknown lateral/height transition into the observed road,
-        # while retaining the preceding original access path.
         if not incoming:source=source[::-1]
         endpoint=np.asarray(part['centerline'])[-1 if incoming else 0]
         if np.linalg.norm(source[0]-endpoint)>1e-6:source=np.vstack([endpoint,source])
         source_length=LineString(source[:,:2]).length if len(source)>1 else 0.
         target_direction=tangent(fine_part['centerline'],not incoming)
         target_direction=target_direction if incoming else -target_direction
-        # Keep both endpoint tangents directed through the transition gap.
         choice=None;first=None
         spans=sorted(set([min(blend_length,source_length),*np.arange(12.,min(source_length,40.)+.01,4.),min(source_length,40.)]))
         for span in spans:

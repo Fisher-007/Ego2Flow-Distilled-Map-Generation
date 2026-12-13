@@ -56,17 +56,11 @@ def _geometry(road):
 
 
 def restore_signals(root, mapping, captured, source_xodr):
-    """Transfer signal validities through source stations and split branches.
-
-    Additional movements use references to the same signal definition.
-    """
     roads = {int(e.get('id')): e for e in root.findall('road')}
     changed = {rid for rid, road in captured['roads'].items()
                if _geometry(road) != _geometry(roads.get(rid))}
     native = None
     restored = []
-    # Recreate original signal containers. The geometry compiler creates no
-    # new signal identities; controllers and phase definitions stay untouched.
     for road in roads.values():
         element = road.find('signals')
         if element is not None:
@@ -121,8 +115,6 @@ def restore_signals(root, mapping, captured, source_xodr):
                 for validity in new.findall('validity'):
                     new.remove(validity)
                 new.set('s', str(destination['s_m']))
-                # Retain the offset from the same source lane center. Display
-                # geometry is independently fixed by positionInertial.
                 old_t = _lane_center_t(old_road, destination['old_lane_id'], old_s)
                 target_t = _lane_center_t(target, min(destination['lanes']), destination['s_m'])
                 new.set('t', str(float(element.get('t', '0')) - old_t + target_t))
@@ -156,7 +148,6 @@ def restore_signals(root, mapping, captured, source_xodr):
 
 
 def refresh_binding_manifest(manifest, transfer, native, root):
-    """Update runtime bindings from recorded source-station transfers."""
     result = deepcopy(manifest)
     changed = []
     records = transfer['remapped_records']
@@ -217,7 +208,8 @@ def refresh_binding_manifest(manifest, transfer, native, root):
                       for b, old in zip(result['bindings'], manifest['bindings'])),
                   driving_approaches_before=sum(a['native_trigger_supported'] for b in manifest['bindings'] for a in b['approaches']),
                   driving_approaches_after=result['native_trigger_approach_count'],
-                  scope='Refresh only recorded transferred stop intervals; source phases and permissions retained. Loaded actor bindings and vehicle behavior remain actual runtime checks.')
+                  scope='Updated stop intervals retain source phases and access rules. Check signal bindings and vehicle '
+                        'behavior in CARLA.')
     return result, report
 
 

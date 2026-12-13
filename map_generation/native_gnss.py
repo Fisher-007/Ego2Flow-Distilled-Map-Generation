@@ -1,7 +1,4 @@
-"""Convert native GNSS through the calibrated simulator-to-source frame.
-
-The conversion retains raw GNSS samples and reports planar source coordinates.
-"""
+"""Transform CARLA GNSS measurements into the source frame."""
 from dataclasses import dataclass
 
 import numpy as np
@@ -31,7 +28,6 @@ class NativeGnssFrame:
         )
 
     def convert(self, latitude, longitude, altitude):
-        """Convert a GNSS sample using the fixed source calibration."""
         x, y = self.projection(longitude, latitude)
         native = np.array([x, y, altitude - self.native_altitude_offset_m])
         local = native * self.diagonal

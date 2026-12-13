@@ -1,39 +1,37 @@
-# LEAD: dynamic-policy integration
+# Dynamic review with LEAD
 
-LEAD can serve as the learned driving policy used during map construction. The integration point is `run_policy` in [learned_policy.py](../examples/adapters/learned_policy.py). The template defines the command interface; implement model loading, sensors, and control using the installed LEAD implementation.
+In this example, LEAD (TFv6 RegNetY032 ensemble) controls the first vehicle. CARLA BasicAgent controls five background vehicles at a target speed of 20 km/h. The simulation runs at 20 Hz for 120 seconds.
 
 ## Configuration
 
-1. Install LEAD and its weights in a separate environment.
-2. Copy `learned_policy.py` to the adapter directory and implement `run_policy`.
-3. Copy [model.example.json](../examples/lead/model.example.json) and set the model, sensor, navigation, and controller paths.
-4. Copy the contents of [adapter.example.json](../examples/lead/adapter.example.json) into the build config's `dynamic_policy`, using the adapter's executable, script, working directory, and configuration file.
-5. Document the traffic runner's `routes` and `scenario` formats and reference that document in the build config's `instructions`.
+1. Install LEAD from the `cvpr2026` branch in a separate environment. Keep `config.json` and the three checkpoints in one directory.
+2. Copy [learned_policy.py](../examples/adapters/learned_policy.py) to your adapter directory and implement `run_policy`.
+3. Copy `examples/lead/model.example.json` to `configs/lead-model.local.json`. Set `source_root` and `checkpoint_paths`. Resolve sensor, navigation, and controller paths relative to the model configuration directory.
+4. In `configs/build.local.json`, set `dynamic_policy` to the contents of [adapter.example.json](../examples/lead/adapter.example.json). Update `command` and `cwd` for your installation.
 
-The model example specifies a 20 Hz simulation, a learned-policy vehicle, and BasicAgent background traffic. Adapt these settings to the model and traffic runner. `policy.name` in the result matches the configured name, such as `LEAD`.
+Append the following to `instructions` in `build.local.json`.
+
+```text
+Set observation_seconds to 120 and route_planner to source_native.
+Include route.lane_ids and route.positions in the routes file. Use the scene's local
+coordinate frame for positions. Base the scenario on examples/lead/scenario.example.json
+and set roads_directory to the directory containing the current road_lane_ids.json.
+```
 
 ## Implement `run_policy`
 
-| Step | Implementation |
-| --- | --- |
-| Connect | Read the runtime manifest, routes, and scenario; connect to `resources.port` and check `map_asset`. |
-| Load | Load the model, checkpoint, and preprocessing; create separate navigation and history state for each controlled vehicle. |
-| Configure sensors | Create the sensors required by the model and record their calibration, resolution, rate, and frame alignment. |
-| Set navigation | Convert source-supported routes to the model's navigation format and align GNSS or local pose inputs with the map. |
-| Control | Advance the synchronous world, collect matching sensor frames, run inference, and apply throttle, steering, and braking through the model's controller. |
-| Generate traffic | Admit requests throughout the observation window and track waiting, completion, active vehicles, and unfinished removals. |
-| Record | Save trajectories, controls, sensor views, collisions, and rule events; identify learned-policy vehicles separately from background traffic. |
-| Clean up | Destroy objects created by the adapter and restore changed world settings in `finally`. Leave the framework's simulator running. |
+1. Connect to CARLA on `resources.port` and verify the loaded `map_asset`. Plan the route with `map_generation.native_route_planner.NativeRoutePlanner` at 1 m resolution. Use a common georeference for the route and GNSS readings.
+2. Set `LEAD_CLOSED_LOOP_CONFIG` from the navigation and controller files. Load the ensemble in SensorAgent and configure sensors from `sensor_config`.
+3. Run synchronously with the configured time step and seed. Apply the brakes for one second after each vehicle spawns. Start collecting synchronized LEAD inputs 0.5 seconds after the first vehicle spawns.
+4. Record trajectories, controls, sensor timestamps, collisions, traffic rule events, and request counts. Remove your actors and restore world settings in `finally`. Leave CARLA running.
 
-Use the model's declared sensor and navigation inputs. Record any additional intervention in the control log. Return the fields in the [dynamic-policy result schema](../configs/workflows/instructions/dynamic_policy.md#result), including driving failures and coverage limitations.
+Return the [dynamic policy result](../configs/workflows/instructions/dynamic_policy.md#result) with `policy.name` set to `LEAD`, the checkpoint paths, and the settings used.
 
 ## Run
-
-After implementing the adapter:
 
 ```bash
 python build_map.py doctor --config configs/build.local.json
 python build_map.py run --config configs/build.local.json
 ```
 
-The dynamic reviewer prepares a request, invokes the adapter, and evaluates its result. Execution files include `request.json`, `execution.json`, `adapter_result.json`, and the validated `result.json`. The workflow registers the latter as `dynamic_policy_results`.
+The reviewer runs the adapter and registers `result.json` as `dynamic_policy_results`.

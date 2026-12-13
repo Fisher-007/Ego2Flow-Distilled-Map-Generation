@@ -17,7 +17,6 @@ def apply(source,condition,paths,footprint=None,refresh_covered_passages=False):
     if not paths['passed']:raise ValueError('Group projection did not pass')
     before={l['id']:l for l in source['fusion_map']['lanes']}
     inputs={l['id']:l for l in condition['lanes']};outputs={r['id']:r for r in paths['paths']};replacements=defaultdict(list)
-    # Clear the whole source width envelope against observed OSM buildings.
     if footprint is None:footprint=BuildingVolumes(source['buildings'])
     building_review=[];generated_segments=[]
     for path in condition['paths']:
@@ -56,7 +55,6 @@ def apply(source,condition,paths,footprint=None,refresh_covered_passages=False):
         after[key]=lane;preservation.append(dict(lane_id=key,source_intervals_m=modified))
     updated['fusion_map']['lanes']=[after[l['id']] for l in source['fusion_map']['lanes']]
     if refresh_covered_passages:
-        # Reconstruct building openings for the accepted road before checking vehicle clearance.
         updated,passage_review=realize(updated)
         volumes=BuildingVolumes(updated['buildings']);building_review=[]
         for key,points,width in generated_segments:

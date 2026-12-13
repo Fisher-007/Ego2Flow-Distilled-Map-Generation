@@ -1,4 +1,4 @@
-"""Apply reviewed road-use conditions to imported vehicle permissions."""
+"""Apply road access rules to vehicle permissions."""
 
 
 def apply_use_conditions(lanes, conditions):
@@ -11,8 +11,6 @@ def apply_use_conditions(lanes, conditions):
             if not all(tags.get(k)==v for k,v in condition.get('match_tags',{}).items()):continue
             ways=condition.get('source_way_ids')
             if ways is not None:
-                # SUMO retains the source way in each signed/split edge ID.
-                # Internal connector IDs are handled by permission propagation.
                 way=lane.get('edge_id','').lstrip('-').split('#')[0]
                 if way not in ways:continue
             if any(tags.get(k) in values for k,values in condition.get('unless_tags',{}).items()):continue
@@ -31,7 +29,6 @@ def apply_use_conditions(lanes, conditions):
 
 
 def inherit_internal_permissions(lanes, changed_lane_ids=None, include_exits=False):
-    """Propagate reviewed entry and, optionally, exit classes to connectors."""
     by_id={lane['id']:lane for lane in lanes};previous={key:[] for key in by_id}
     for key,lane in by_id.items():
         for target in lane['successors']:

@@ -10,6 +10,7 @@ from av2.geometry.interpolate import compute_midpoint_line
 from av2.map.map_api import ArgoverseStaticMap
 
 from .coordinates import LocalFrame
+from .traffic_islands import mapped_islands
 
 
 def av2_id(value):
@@ -79,6 +80,7 @@ def build_scene(config, data_root):
                            "height_status": "source_contains_unknown_height" if not np.isfinite(local_boundary).all() else "source_measured"})
 
     osm = ET.parse(data_root / config["sources"]["osm"]).getroot()
+    assets.extend(mapped_islands(osm, frame, roi, config["sources"]["osm"]))
     nodes = {}
     for node in osm.findall("node"):
         lonlat = [float(node.get("lon")), float(node.get("lat"))]
@@ -155,7 +157,7 @@ def build_scene(config, data_root):
                   for area in config["areas"]] if config.get("areas") else
                  [{"id": config["prototype_id"], "bbox_local_xy": bounds.flatten().tolist(), "landmarks": landmarks}],
         "frame_validation": {"points": probes, "route": {"id": config["coordinate_check_route"].get("id", "av2_coordinate_check"), "lane_ids": route_ids,
-            "positions": route_points, "scope": "Source-connected AV2 route for coordinate checks, not the cross-coverage driving route."}},
+            "positions": route_points, "scope": "AV2 route for coordinate alignment."}},
     }
 
 

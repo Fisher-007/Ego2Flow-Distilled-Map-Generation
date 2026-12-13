@@ -1,8 +1,8 @@
-"""Turn reviewed outer-drive failure evidence into executable graph conditions."""
+"""Convert driving failures on outer roads into graph constraints."""
 import argparse,json
 from pathlib import Path
 import numpy as np
-from map_generation.bridge_decks import profiles,weights,shared_road_profiles
+from map_generation.bridge_decks import deck_conditions,weights,shared_road_profiles
 from map_generation.information_graph import add_node,add_edge,compile_conditions
 
 
@@ -11,17 +11,16 @@ def main():
     for k in ['graph','scene','config','failure','output']:p.add_argument('--'+k,type=Path,required=True)
     a=p.parse_args();a.output.mkdir(parents=True,exist_ok=True);read=lambda p:json.loads(p.read_text())
     graph,scene,config=map(read,[a.graph,a.scene,a.config])
-    # Reuse the bridge profile to avoid compounding approach-height corrections.
     previous=next((n['native_construction']['profiles'] for n in graph['nodes']
                    if n.get('native_construction',{}).get('kind')=='bridge_decks'),None)
-    plans=previous if previous is not None else profiles(scene)
+    plans=previous if previous is not None else deck_conditions(scene)['profiles']
     task='task:source_faithful_simulation';failure='evidence:outer_native_drive:'+str(a.failure)
     add_node(graph,{'id':failure,'kind':'native_runtime_evidence','report':str(a.failure),
         'finding':'Reviewed outer driving/visibility feedback; construction choices below distinguish bridge, shared surface and visible context.',
         'surface_finding':config.get('road_surface_feedback',{}).get('finding')})
     key='construction:tagged_bridge_decks'
-    mutable=[l['id'] for l in scene['fusion_map']['lanes'] if l['source']=='osm_sumo'
-             and any(np.any(weights(np.array(l['centerline'])[:,:2],plan)[0]>0) for plan in plans)]
+    mutable=sorted({key for plan in plans if not plan.get('preserve_source_height')
+                    for key in plan.get('mutable_height_lane_ids', plan['lane_ids'])})
     choices=[(key,'bridge_surface',{'kind':'bridge_decks','profiles':plans,'mutable_height_lane_ids':mutable},
         ['deck_separate_from_bare_earth','road_compilation_continuity','native_drive_continuity','bridge_edge_support'],
         'Preserve bridge/layer meaning, road XY and legal topology; estimate unsupported deck z from the banks and update all native surfaces including junction closures.'),

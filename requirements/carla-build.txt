@@ -1,4 +1,4 @@
-# CARLA 0.9.16 Python API build dependencies; install in a separate venv.
+# Build dependencies for the CARLA 0.9.16 Python client.
 auditwheel==5.1.0
 build==1.2.2.post1
 distro==1.9.0

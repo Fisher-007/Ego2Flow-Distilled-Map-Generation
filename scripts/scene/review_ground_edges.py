@@ -51,7 +51,7 @@ def main():
     report=dict(terrain=str(a.terrain),scene=str(a.scene),minimum_length_m=a.minimum_length_m,
         long_edge_count=len(e),grade_quantiles=np.quantile(grade,[.5,.95,.99,1]).tolist(),
         over_report_grade=int((grade>a.report_grade).sum()),report_grade=a.report_grade,
-        worst_edges=rows,scope='Diagnostic geometry, not a universal terrain grade acceptance threshold.')
+        worst_edges=rows,scope='Local terrain grades for inspection.')
     (a.output/'review.json').write_text(json.dumps(report,indent=2))
     print(json.dumps({k:x for k,x in report.items() if k!='worst_edges'}))
     print('WORST',json.dumps([{k:x for k,x in row.items() if k!='roads'} for row in rows[:10]]),flush=True)

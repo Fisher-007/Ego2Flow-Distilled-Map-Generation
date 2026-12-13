@@ -91,7 +91,7 @@ def main():
         solver=dict(success=bool(fit.success),status=int(fit.status),message=fit.message,objective=float(fit.fun),gap=float(fit.mip_gap)),
         changed_owners=sum(k!=v for k,v in selected.items()),alternatives=len(choices),lane_count=len(result['lanes']),
         source_id_geometry_conflicts=result['source_id_geometry_conflicts'],neighbor_conflicts=result['neighbor_conflicts'],
-        scope='Only Agent-confirmed whole-movement source owners are selected. Exact observed vertices and all source topology are retained; remaining nonzero physical interfaces still need construction treatment.')
+        scope='Confirmed source paths retain their vertices and topology. Resolve remaining gaps at physical interfaces.')
     a.output.parent.mkdir(parents=True,exist_ok=True);a.output.write_text(json.dumps(review,indent=2)+'\n')
     a.output.with_suffix('.owner_review.json').write_text(json.dumps(report,indent=2)+'\n')
     print(json.dumps({**{k:v for k,v in report.items()if k not in ('before','after')},'before':{k:v for k,v in report['before'].items()if k!='joins'},'after':{k:v for k,v in report['after'].items()if k!='joins'}},indent=2))

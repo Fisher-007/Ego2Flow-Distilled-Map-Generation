@@ -57,8 +57,6 @@ def main():
             crop=dict(map_id=scene['map_id'],coordinates=scene['coordinates'],areas=scene['areas'],
                 source_info=dict(assembly_review=dict(log_registrations=scene.get('source_info',{}).get('assembly_review',{}).get('log_registrations',[]))),
                 buildings=subsets[0],fusion_map=dict(lanes=subsets[1]),lanes=subsets[2])
-            # Retain the exact source-registration declaration used by cameras,
-            # actors and road assembly; the crop only limits clearance queries.
             (folder/'scene.json').write_text(json.dumps(crop,separators=(',',':'))+'\n')
             (folder/'views.json').write_text(json.dumps(dict(views=config['views']))+'\n')
             command=[sys.executable,'-u','-m','scripts.assets.prepare_av2_context','--scene',str(folder/'scene.json'),
@@ -72,7 +70,7 @@ def main():
             evidence=str(evidence)))
         (a.output/'review.json').write_text(json.dumps(dict(logs=records,
             source_log_policy='declared Area sensor logs only; other map-only observations retained without source-context extraction' if a.declared_areas_only else 'declared Areas plus other source lane logs',
-            scope='Source-supported canopy candidates with annotation removal and reviewed source registration. Camera review and native realization remain separate.'),indent=2)+'\n')
+            scope='Registered canopy candidates after annotation filtering. Review source images before placement.'),indent=2)+'\n')
         print(records[-1],flush=True)
 
 

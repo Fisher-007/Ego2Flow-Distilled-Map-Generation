@@ -68,7 +68,6 @@ def main():
         merge(fetch(request["url"], tile))
         requests.append({**request, "cache": str(tile)})
         print(f"OSM tile {len(requests)}/{len(prepared['tiles'])}; elements {len(elements)}", flush=True)
-    # Complete building and restriction relations at tile boundaries.
     for (kind, identity), relation in list(elements.items()):
         if kind != "relation":
             continue

@@ -6,7 +6,6 @@ from pathlib import Path
 
 
 def configure(source_map, target_map, conditions_file, output):
-    """Save signal entry volumes and callbacks from source-derived box conditions."""
     from scripts.build.configure_saved_signal_events import configure as events
     from scripts.build.configure_saved_signal_volumes import configure as volumes
     conditions = json.loads(Path(conditions_file).read_text(encoding='utf-8'))

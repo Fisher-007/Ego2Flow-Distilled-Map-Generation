@@ -1,4 +1,4 @@
-"""Retain original source extents when grouped roads have open end tails."""
+"""Track the source intervals of grouped roads."""
 import xml.etree.ElementTree as ET
 
 
@@ -34,17 +34,10 @@ def review_source_extents(reference,mapping):
         if length>1e-5:missing.append(dict(source_lane_id=key,missing_intervals_m=intervals,missing_length_m=length))
     return dict(passed=not missing,source_count=len(reference['lane_to_road_intervals']),
         missing_extent_count=len(missing),missing_length_m=sum(r['missing_length_m']for r in missing),missing=missing,
-        scope='Union of original source arc intervals versus all current native spans; topology alone does not establish source extent retention.')
+        scope='Compare the union of original arc intervals with all mapped road spans.')
 
 
 def restore_terminal_extents(root,mapping,reference,lanes):
-    """Keep evidenced open prefixes/suffixes as exact source road segments.
-
-    Split each retained tail into an external road and a junction segment so a
-    packed lane can keep its other lanes' existing endpoint container. The split
-    is native representation only; no source successor or permission is added.
-    Interior gaps and missing nonterminal source paths remain failures.
-    """
     from scenariogeneration import xodr
     from map_generation.road_builder import fit_lane,make_road
     gaps=review_source_extents(reference,mapping)['missing']

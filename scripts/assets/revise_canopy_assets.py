@@ -1,8 +1,4 @@
-"""Place native canopy assets at source-supported locations.
-
-replacement_label_prefix selects an MAP_ObservedCanopy_ or MAP_InferredCanopy_
-subset; omitting it replaces the whole canopy set.
-"""
+"""Place tree canopies at observed locations."""
 import argparse,json,os,shutil,subprocess,math
 from pathlib import Path
 
@@ -38,7 +34,6 @@ def configure(source,target,evidence,output,assets,radius_mode,in_place=False):
         if not asset.startswith('/Game/'):asset='/Game/Carla/Static/Vegetation/Trees/'+asset
         mesh=lib.load_asset(asset);bounds=mesh.get_bounds();o,e=bounds.origin,bounds.box_extent
         zscale=item['target_height_m']*100/(2*e.z)
-        # Use the configured crown-width convention.
         extent=math.hypot(e.x,e.y) if radius_mode=='diagonal' else max(e.x,e.y)
         xy_scale=item['crown_radius_m']*100/extent
         yaw=item.get('yaw_deg',i*47%360);angle=math.radians(yaw);x,y,z=item['position_enu_m']
@@ -61,14 +56,10 @@ def configure(source,target,evidence,output,assets,radius_mode,in_place=False):
             native_approximation=item.get('native_approximation'))
         rows.append({**item_native,'candidate':i,'label':actor.get_actor_label(),'context_kind':item.get('context_kind','lidar_supported'),'asset':asset,'height_m':2*e.z*zscale/100,'horizontal_half_width_m':max(e.x,e.y)*xy_scale/100,'source_position_enu_m':item['position_enu_m']})
     if not level.save_current_level():raise RuntimeError('Could not save canopy candidate')
-    Path(output).write_text(json.dumps({'source_map':source,'map':target,'crown_radius_mode':radius_mode,'trees':rows,'previous_trees':previous,'replacement_label_prefix':prefix,'unselected_existing_trees_retained':len(trees)-len(selected),'source_evidence':str(evidence.get('log','')),'outer_completion':evidence.get('outer_completion'),'scope':'Native crown shapes at supplied candidate positions and heights. LiDAR-supported and inferred outer positions are labeled separately; no measured individual species or exact crown boundary claim.'},indent=2)+'\n')
+    Path(output).write_text(json.dumps({'source_map':source,'map':target,'crown_radius_mode':radius_mode,'trees':rows,'previous_trees':previous,'replacement_label_prefix':prefix,'unselected_existing_trees_retained':len(trees)-len(selected),'source_evidence':str(evidence.get('log','')),'outer_completion':evidence.get('outer_completion'),'scope':'Native tree crowns at measured or inferred positions and heights. Species and crown boundaries are estimates.'},indent=2)+'\n')
 
 
 def configure_leaf_layers(map_path, evidence_file, output):
-    """Fit noncolliding leaf sections to selected ENU envelopes.
-
-    Per-actor overrides apply to named leaf components and their materials.
-    """
     import unreal
     lib,level=unreal.EditorAssetLibrary,unreal.EditorLevelLibrary
     if level.get_editor_world().get_path_name().split('.')[0]!=map_path:
@@ -118,7 +109,7 @@ def configure_leaf_layers(map_path, evidence_file, output):
         c.set_forced_lod_model(1);c.set_collision_profile_name('NoCollision');c.set_editor_property('bAffectDistanceFieldLighting',False)
         rows.append(dict(source_id=item['id'],label=a.get_actor_label(),component=a.get_name()+'::'+c.get_name(),mesh=mesh.get_path_name(),leaf_slot=slot,leaf_slot_name=str(materials[slot].get_editor_property('material_slot_name')),leaf_material=material.get_path_name(),hidden_material=hidden.get_path_name(),hidden_slots=[j for j in range(len(materials))if j!=slot],leaf_bounds_native_cm=item['leaf_bounds_native_cm'],expected_bounds_enu_m=item['bounds_enu_m'],location_cm=location,scale=scale,forced_lod=1,collision='NoCollision',vector_parameters=item.get('vector_parameters',{}),source_group=item.get('source_group'),point_count=item.get('point_count')))
     if not level.save_current_level():raise RuntimeError('Could not save leaf-layer candidate')
-    result=dict(map=map_path,layers=rows,retinted_existing=changed,evidence=str(evidence_file),scope='Explicit native leaf material-section envelopes only; hidden stem/impostor sections, no collision, forced highest detail. Source shape and layer decomposition approximate; material parameters require actual asset support.')
+    result=dict(map=map_path,layers=rows,retinted_existing=changed,evidence=str(evidence_file),scope='Leaf sections at full detail with hidden stems and impostors, disabled collision, and approximate crown outlines. Check material support per asset.')
     Path(output).write_text(json.dumps(result,indent=2)+'\n')
     return result
 

@@ -1,10 +1,17 @@
-"""Apply observed signal states during capture, then restore the previous states.
-
-The manifest supplies one state per signal program. Pass --module to run a
-capture; omitting it checks signal bindings and state application.
-"""
-import argparse,json,runpy,sys
+"""Apply observed signal states during capture, then restore the previous states."""
+import argparse,json,runpy,sys,time
 from pathlib import Path
+
+def wait_for_applied_states(world, program, timeout_seconds=30.):
+ observations=[];consecutive=0;started=time.monotonic()
+ while consecutive<2 and time.monotonic()-started<timeout_seconds:
+  if world.get_settings().synchronous_mode:frame=world.tick()
+  else:frame=world.wait_for_tick(timeout_seconds).frame
+  states=[dict(signal_id=k,state=str(actor.get_state()),frozen=actor.is_frozen(),expected=program.last_states[k]) for k,actor in program.actors.items()]
+  matching=all(x['state'].rsplit('.',1)[-1]==x['expected'] and x['frozen'] for x in states)
+  observations.append(dict(frame=frame,states=states,matching=matching))
+  consecutive=consecutive+1 if matching else 0
+ return dict(states_applied=consecutive>=2,observations=observations)
 
 def main():
  import carla
@@ -19,9 +26,8 @@ def main():
   a.report.write_text(json.dumps(report,indent=2)+'\n');raise RuntimeError('Native source control bindings do not match')
  program=SignalProgramRunner(world,manifest)
  try:
-  if world.get_settings().synchronous_mode:world.tick()
-  else:world.wait_for_tick(30.)
-  report['applied_states']=[dict(signal_id=k,state=str(actor.get_state()),frozen=actor.is_frozen(),expected=program.last_states[k]) for k,actor in program.actors.items()];report['states_applied']=all(x['state'].rsplit('.',1)[-1]==x['expected'] and x['frozen'] for x in report['applied_states']);a.report.write_text(json.dumps(report,indent=2)+'\n')
+  settled=wait_for_applied_states(world,program)
+  report['state_observations']=settled['observations'];report['applied_states']=settled['observations'][-1]['states'] if settled['observations'] else [];report['states_applied']=settled['states_applied'];a.report.write_text(json.dumps(report,indent=2)+'\n')
   if not report['states_applied']:raise RuntimeError('Observed state did not apply to native controls')
   if a.module:
    old=sys.argv;sys.argv=[a.module]+(a.arguments[1:] if a.arguments[:1]==['--'] else a.arguments)

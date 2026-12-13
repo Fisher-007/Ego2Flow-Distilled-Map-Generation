@@ -1,9 +1,4 @@
-"""Create a CPU Blender preview of SceneIR's coarse roads, terrain and buildings.
-
-Run with Blender --background --python-exit-code 1 --python this_file --
---scene scene.json --output-dir preview. Geometry stays in local ENU meters.
-"""
-
+"""Create a CPU Blender preview of SceneIR's coarse roads, terrain and buildings."""
 import argparse
 from collections import Counter
 import json
@@ -26,7 +21,6 @@ def mesh_object(name, vertices, faces, material, collection):
 
 
 def ring(points, ccw=True):
-    """Normalize ring closure/winding for Blender's polygon tessellator."""
     points = list(points)
     if points[0] == points[-1]:
         points = points[:-1]
@@ -38,7 +32,6 @@ def ring(points, ccw=True):
 def polygon_mesh(rings):
     from mathutils.geometry import tessellate_polygon
 
-    # Blender tessellation returns indices into the flattened rings.
     return [tuple(p) for loop in rings for p in loop], tessellate_polygon(rings)
 
 
@@ -50,7 +43,6 @@ def road_strip(lane, material, collection):
     for i, point in enumerate(points):
         tangent = points[min(i + 1, len(points) - 1)] - points[max(i - 1, 0)]
         side = Vector((-tangent.y, tangent.x, 0)).normalized() * lane["width_m"] / 2
-        # A small display lift avoids coplanar flicker; it is recorded below.
         lift = Vector((0, 0, 0.04))
         left, right = point + side, point - side
         vertices.extend(left.lerp(right, sample / 4) + lift for sample in range(5))
@@ -60,7 +52,6 @@ def road_strip(lane, material, collection):
 
 
 def drape_preview(obj, terrain_tree, ray_z, offset):
-    """Blender-only display surface; SceneIR's sampled centerline is unchanged."""
     from mathutils import Vector
 
     down = Vector((0, 0, -1))
@@ -86,7 +77,6 @@ def building_mesh(building, material, collection):
             a, b = offset + i, offset + (i + 1) % len(loop)
             faces.append((a, a + count, b + count, b))
         offset += len(loop)
-    # Replace OSM namespace separators in export names and retain source IDs in metadata.
     name = "building_" + re.sub(r'[^A-Za-z0-9_]', '_', str(building['id']))
     obj = mesh_object(name, vertices, faces, material, collection)
     obj['source_building_id'] = str(building['id'])
@@ -177,7 +167,6 @@ def main():
     junctions_without_area = []
     for junction in coarse["junctions"]:
         boundary = [[p[0], p[1], p[2] + 0.06] for p in ring(junction["boundary"])]
-        # SUMO can represent nodes with a two-point shape, which has no fill area.
         if len(boundary) < 3:
             junctions_without_area.append(junction["id"])
             continue
@@ -214,15 +203,15 @@ def main():
     assumptions = {
         "coarse_map": coarse.get("assumptions", "not supplied"),
         "terrain": terrain.get("assumptions", "not supplied"),
-        "preview": ["Road ribbons use centerline width, not final engineered boundaries.",
-                    "Roads use five samples across each supplied centerline cross-section; junctions use their supplied polygon vertices.",
-                    "Blender BVHTree vertically projects those preview vertices onto the same terrain, with road/junction display offsets of 0.04/0.06 m.",
-                    "SUMO junction shapes with fewer than three vertices have no fill area and are omitted from the preview; their lanes remain.",
-                    "SceneIR centerlines retain their original DEM height. Road surfaces and terrain seams require native contact checks.",
-                    "Building base is sampled minimum ground; roof is sampled maximum ground plus nominal_height_m.",
-                    "Nominal height comes from OSM tags or an explicit assumption; height_m also includes foundation_relief_m.",
-                    "The added foundation relief is geometry, not a measured building height. Roofs are flat.",
-                    "No height exaggeration. This preview does not validate collision or drivability."],
+        "preview": ["Road ribbons use centerline widths.",
+                    "Road sections use five samples across each centerline. Junctions use polygon vertices.",
+                    "Blender projects vertices onto terrain and raises roads by 0.04 m and junctions by 0.06 m for display.",
+                    "SUMO junctions with fewer than three vertices show lanes only.",
+                    "SceneIR centerlines keep their DEM heights. Check terrain contact in the native map.",
+                    "The base uses minimum sampled ground height. The flat roof uses maximum ground height plus nominal_height_m.",
+                    "Nominal height comes from OSM tags or an estimate. height_m includes foundation_relief_m.",
+                    "Foundation relief accounts for changes in ground elevation.",
+                    "Preview at true scale. Check collision and drivability in CARLA."],
     }
     terrain_source = terrain.get("source", "not supplied")
     if isinstance(terrain_source, dict):

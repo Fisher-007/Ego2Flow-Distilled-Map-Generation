@@ -33,8 +33,6 @@ def main():
         vehicle_bp = blueprints.find("vehicle.tesla.model3")
         vehicle_bp.set_attribute("role_name", "mapbuild_environment_check")
         for endpoint in carla_map.get_spawn_points():
-            # Generated maps place spawn points at lane endpoints. Move inward
-            # so the entire vehicle rests on the road, including on short maps.
             inward = carla_map.get_waypoint(endpoint.location).next(5.0)
             if not inward:
                 continue

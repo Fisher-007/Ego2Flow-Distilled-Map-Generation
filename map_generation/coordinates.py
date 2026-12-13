@@ -67,14 +67,12 @@ def heading_to_carla(heading_radians):
 
 
 def register_local_pose(position, rotation, registration):
-    """Apply one log-to-map rigid transform equally to cameras and objects."""
     basis = np.asarray(registration["rotation_matrix"])
     return (basis @ np.asarray(position) + registration["translation_local_m"],
             basis @ np.asarray(rotation))
 
 
 def source_log_registration(scene, log_id):
-    """Use the same reviewed log frame for roads, camera poses and actors."""
     rows=scene.get('source_info',{}).get('assembly_review',{}).get('log_registrations',[])
     row=next((r for r in rows if r['log_id']==log_id),None)
     if row is None:return None
@@ -88,7 +86,6 @@ def source_log_registration(scene, log_id):
 
 
 def paired_observation_context(scene, log_id, city, city_xyz):
-    """Resolve a source log in the declared city frame and XY coverage, retaining measured Z."""
     from pathlib import Path
 
     if city != scene["coordinates"]["city"]:
@@ -116,4 +113,4 @@ def paired_observation_context(scene, log_id, city, city_xyz):
             "area_ids": areas, "influence_area_ids": influence,
             "inside_declared_map_region": in_region, "ego_local_xyz_m": local.tolist(),
             "registration": "Official shared city frame minus the existing map origin; no fitted XY or Z shift.",
-            "scope": "Declared map/Area capture eligibility; core and influence membership recorded separately. Does not verify cross-log map geometry, road height or signal state."}
+            "scope": "Capture coverage by area core and influence zone. Check registration, elevations, and signals separately."}

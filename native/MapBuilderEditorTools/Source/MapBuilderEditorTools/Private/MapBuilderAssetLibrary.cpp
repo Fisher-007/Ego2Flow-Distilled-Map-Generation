@@ -92,7 +92,6 @@ bool UMapBuilderAssetLibrary::CopySimpleCollision(UStaticMesh* Source, UStaticMe
     return true;
 }
 
-// Bind component overlap events to native handlers in the Blueprint event graph.
 bool UMapBuilderAssetLibrary::ConfigureBlueprintOverlapCallbacks(UObject* BlueprintAsset, FName TriggerComponent, FName ReceiverGetter, FName BeginFunction, FName EndFunction)
 {
     UBlueprint* Blueprint = Cast<UBlueprint>(BlueprintAsset);

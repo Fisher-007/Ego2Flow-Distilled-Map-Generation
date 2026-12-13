@@ -1,4 +1,4 @@
-"""Realize graph-selected same-level physical road support patches."""
+"""Build shared pavement where roads meet at the same level."""
 import argparse
 import json
 from pathlib import Path
@@ -7,6 +7,7 @@ import numpy as np
 import shapely
 
 from map_generation.shared_road_ground import realize_shared_ground, reconstructed_support_selected
+from map_generation.opposing_pavement import realize_opposing_pavement
 from map_generation.av2_surfaces import mesh_triangles
 from map_generation.junction_surfaces import plane_z
 from scripts.scene.build_assets import surface_heights, BOOLEAN_GRID_M
@@ -16,7 +17,6 @@ from scripts.scene.prepare_city_ground import at_grade_roads
 
 
 def reviewed_approach_extent_review(before, after, scopes):
-    """Measure unchanged physical planes outside explicitly selected portals."""
     measurements=[]
     for key, polygons in scopes.items():
         old=mesh_triangles(before[key])
@@ -30,7 +30,6 @@ def reviewed_approach_extent_review(before, after, scopes):
         if len(current):
             centers=current.mean(1)
             tree=shapely.STRtree(shapely.polygons(old[:,:,:2]))
-            # Match retained triangles to source planes at all three vertices.
             pairs=tree.query(shapely.points(centers[:,:2]),predicate='intersects')
             plane_errors=np.zeros(pairs.shape[1])
             for vertex in range(3):
@@ -66,7 +65,11 @@ def main():
     _,protected,separate,excluded=at_grade_roads(scene,roads,buffer_m)
     by_id={m['id']:m for m in roads['meshes']}
     contacts=[];approach_scopes={};reconstructed_scopes={}
-    for region in settings['regions']:
+    regions=settings.get('regions',[])
+    opposing=settings.get('opposing_carriageways',[])
+    if not regions and not opposing:
+        raise ValueError('Select a ground region or a source-registered opposing pavement')
+    for region in regions:
         for key in region.get('reconstructed_support_mesh_ids',[]):
             reconstructed_support_selected(by_id[key],region)
             reconstructed_scopes.setdefault(key,[]).append(shapely.Polygon(
@@ -76,14 +79,10 @@ def main():
         contact=region.get('separate_level_contact')
         if not contact or not region.get('mesh_ids'):
             raise ValueError('Selected same-level road patch intersects a tagged separate level')
-        # Use source ownership for approach selection inside bridge buffers.
         allowed=set(contact['fixed_source_lane_ids'])
         fixed=set(region.get('fixed_support_mesh_ids',[]))
         selected_ids=set(region['mesh_ids'])
         touched=selected_ids & set(excluded)
-        # A source-tagged tunnel or bridge can end inside a same-level portal.
-        # Only an explicit source-backed approach condition makes that local
-        # part mutable; true crossing decks and all other tagged roads stay fixed.
         mutable=set(contact.get('mutable_approach_mesh_ids',[]))
         mutable_sources=set(contact.get('mutable_source_lane_ids',[]))
         if not touched<=fixed|mutable or not mutable<=touched:
@@ -105,7 +104,13 @@ def main():
         contacts.append(dict(selection=region.get('id'),condition=contact,
             fixed_separate_level_mesh_ids=sorted(touched-mutable),
             reviewed_mutable_approach_mesh_ids=sorted(mutable)))
-    result,review=realize_shared_ground(roads,settings['regions'],spacing_m,a.workers)
+    result,review=realize_shared_ground(roads,regions,spacing_m,a.workers) if regions else (roads,[])
+    for section in opposing:
+        if set(section['mesh_ids']).intersection(excluded) or set(section['source_lane_ids']).intersection(separate):
+            raise ValueError('The registered common pavement touches a designated separate-level road')
+    if opposing:
+        result,opposing_review=realize_opposing_pavement(scene,result,opposing)
+        review.extend(opposing_review)
     before={m['id']:m for m in roads['meshes']
         if m.get('kind') in ('av2_boundary_surface','av2_grounded_junction')
         and m['id'] not in reconstructed_scopes}
@@ -130,7 +135,7 @@ def main():
         separate_level_contacts=contacts,
         tagged_separate_level_meshes_exactly_retained=separate_before==separate_after,
         unselected_tagged_meshes_exactly_retained=True,reviewed_approach_exterior=approach_review,
-        scope='Inferred physical support under unchanged source/native traffic graph. Native driving remains a separate check.')
+        scope='Estimated shared pavement on the existing road graph. Verify by driving in CARLA.')
     (a.output/'review.json').write_text(json.dumps(report,indent=2)+'\n')
     print(json.dumps(dict(patches=len(review),area_m2=sum(r['area_m2']for r in review),
         max_height_change_m=max(r['max_height_change_m']for r in review))),flush=True)

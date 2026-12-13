@@ -1,4 +1,4 @@
-"""Source-tag and footprint defaults for graph-reviewed building style."""
+"""Estimate building styles from source tags and footprints."""
 import shapely
 
 

@@ -18,18 +18,17 @@
    auto References = GetAllReferencesToThisSignal(Map);
  
    for (auto& Reference : References)
-@@ -50,8 +54,8 @@
+@@ -50,8 +54,7 @@
            UE_LOG(LogCarla, Error, TEXT("signal_waypoint is not valid") );
            continue;
          }
 -        // Prevent adding the bounding box inside the intersection
 -        if (Map.IsJunction(RoadId)) {
-+        // Source-reviewed entries keep their station on compiled movement roads.
 +        if (!PreserveSourceStation && Map.IsJunction(RoadId)) {
            auto predecessors = Map.GetPredecessors(signal_waypoint);
            if (predecessors.size() == 1) {
              auto predecessor = predecessors.front();
-@@ -78,15 +82,18 @@
+@@ -78,15 +81,18 @@
          double LaneDistance = Map.GetLane(signal_waypoint).GetDistance();
          // Safe distance to avoid overlapping the bounding box with the intersection
          float AdditionalDistance = 1.5f;

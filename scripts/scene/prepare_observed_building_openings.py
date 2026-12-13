@@ -28,8 +28,6 @@ def cut_solid(solid, openings):
         retained = shell.difference(shapely.union_all(active)) if active else shell
         if active and not retained.equals(shell):
             removed += (shell.area - retained.area) * (high - low)
-            # Remove near-zero-width cut edges before extrusion to avoid thin
-            # collision walls. Retain source precision outside the cut band.
             retained = shapely.set_precision(retained, OPENING_PRECISION_M)
         else:
             retained = shell

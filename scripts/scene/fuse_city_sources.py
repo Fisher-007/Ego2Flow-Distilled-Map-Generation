@@ -27,11 +27,19 @@ def main():
     report={"assembled_source_maps":source["source_info"]["av2_maps"],"fine_lanes":len(source["lanes"]),
             "fused_lanes":len(fusion["lanes"]),"matched_boundaries":len(fusion["boundary_matches"]),
             "unresolved_boundaries":fusion["unresolved_boundaries"],
-            "scope":"Whole declared coarse region, with the current explicit fine-source assembly; native validation pending."}
+            "scope":"Coarse region fused with the selected observations, pending native validation."}
+    decks = fusion.get('bridge_decks', {})
+    report.update(bridge_profiles=len(decks.get('profiles', [])), bridge_review=decks.get('review', []))
+    clearance = fusion.get('corridor_clearance', {})
+    sections = clearance.get('sections', [])
+    report.update(corridor_clearance=clearance,
+                  fitted_corridors=sum(r['status'] == 'fitted' for r in sections),
+                  review_corridors=sum(r['status'] == 'review' for r in sections),
+                  limited_corridors=sum(r['status'] == 'fitted' and r['vehicle_space'] != 'clear' for r in sections))
     (args.output/"fusion_review.json").write_text(json.dumps(report,indent=2)+"\n")
     with (args.output/"scene.json").open("w") as stream:
         json.dump(result,stream,separators=(",",":"),allow_nan=False)
-    print({k:v for k,v in report.items() if k not in ("assembled_source_maps","unresolved_boundaries")},flush=True)
+    print({k:v for k,v in report.items() if k not in ("assembled_source_maps","unresolved_boundaries","corridor_clearance")},flush=True)
     print({"unresolved_boundaries":len(report["unresolved_boundaries"])},flush=True)
 
 

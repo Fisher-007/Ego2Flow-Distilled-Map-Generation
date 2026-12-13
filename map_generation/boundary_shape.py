@@ -1,9 +1,4 @@
-"""Spline road shapes with fixed source endpoints and tangents.
-
-Interior residuals define the curve; boundary constraints are enforced by
-the geometric representation.
-"""
-
+"""Spline road shapes with fixed source endpoints and tangents."""
 from dataclasses import dataclass
 
 import numpy as np
@@ -40,10 +35,9 @@ class BoundaryShape:
                 'endpoint_tangent_scales': self.endpoint_tangent_scales.tolist(),
                 'representation': 'Cubic Hermite boundary curve + clamped cubic residual; residual value and derivative zero at both ends.',
                 'boundary_enforcement_source': 'Deterministic representation, not generated or learned.',
-                'scope': 'XY shape only; source topology, permissions, width and elevation remain external constraints.'}
+                'scope': 'Planar alignment with fixed topology, access rules, widths, and elevations.'}
 
     def polynomial_segments(self):
-        """Global XY coefficients, ascending powers of each segment's [0,1]."""
         combined = CubicHermiteSpline(self.knots, self(self.knots), self(self.knots, 1))
         return [combined.c[:, i][::-1]*duration**np.arange(4)[:, None]
                 for i, duration in enumerate(np.diff(self.knots))]
@@ -56,7 +50,6 @@ class BoundaryShape:
     @classmethod
     def from_polyline(cls, points, endpoints, tangents):
         points = np.asarray(points, dtype=float)
-        # Source polylines can repeat a junction vertex; it has no arc length.
         points = points[np.r_[True, np.linalg.norm(np.diff(points, axis=0), axis=1) > 1e-9]]
         stations = np.r_[0., np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))]
         knots = stations/stations[-1]

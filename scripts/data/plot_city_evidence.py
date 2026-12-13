@@ -37,7 +37,7 @@ def main():
                 draw.text((x*width+5,y*height+19),row["log_id"][:8]+f" | dt={view['area_anchor_difference_s']:+.2f}s",fill="black")
         canvas.save(args.output/f"areas_{start+1:02d}_{start+len(group):02d}.jpg",quality=94)
     (args.output/"views.json").write_text(json.dumps({"areas":rows,
-        "scope":"Sparse AV2 source views for construction review; original camera aspect and source paths retained. Views can differ by up to the acquisition sampling interval and are not a synchronized policy input."},indent=2)+"\n")
+        "scope":"Source images at their original aspect ratio with paths. Capture times can differ by one sampling interval."},indent=2)+"\n")
     print({"areas":len(rows),"views":sum(len(row["views"]) for row in rows)})
 
 

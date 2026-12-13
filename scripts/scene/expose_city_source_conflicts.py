@@ -59,8 +59,6 @@ def expose(scene,conditions,distance):
         archived[snapshot]=record;snapshots[key]=snapshot
     for key,parts in intervals.items():
         ranges=merge_ranges(parts);length=lengths[key];cuts=sorted({0.,length,*[v for pair in ranges for v in pair]})
-        # Cut endpoints at observed source precision, without introducing tiny
-        # residual pieces at a nearly coincident source port.
         cuts=[0.]+[v for v in cuts[1:-1]if v>.001 and length-v>.001]+[length]
         ids=[key];serial=1
         while len(ids)<len(cuts)-1:
@@ -89,13 +87,13 @@ def expose(scene,conditions,distance):
     output=[]
     for key,lane in original.items():output.extend(pieces.get(key,[deepcopy(lane)]))
     for lane in output:lane['successors']=[pieces[t][0]['id']if t in pieces else t for t in lane['successors']]
-    # Internal serial piece edges already use their exact new identifiers.
     out=deepcopy(scene);out['fusion_map']['lanes']=output
     out['fusion_map']['source_conflict_original_lanes']=[archived[k]for k in sorted(archived)]
     result=dict(collar_distance_m=distance,reviewed_conflict_components=len(expansions),affected_original_lanes=len(pieces),
         inferred_pieces=len(changed),retained_source_pieces=sum(not r['inferred']for r in report),original_fused_lanes=len(original),
         resulting_fused_lanes=len(output),inferred_lane_ids=changed,pieces=report,expansions=expansions,
-        source_conditions=conditions,scope='Exact source interval exposure only. Original source observations, source topology, vehicle permissions and unselected intervals are preserved. Actual model sampling and constrained projection still required.')
+        source_conditions=conditions,scope='Selected source intervals with original geometry, connectivity, and '
+                                           'permissions. Sampling and constrained projection follow.')
     history=deepcopy(scene['fusion_map'].get('source_conflict_exposure_history',[]))
     if not history and scene['fusion_map'].get('source_conflict_exposure'):history.append(deepcopy(scene['fusion_map']['source_conflict_exposure']))
     history.append(result);out['fusion_map']['source_conflict_exposure_history']=history

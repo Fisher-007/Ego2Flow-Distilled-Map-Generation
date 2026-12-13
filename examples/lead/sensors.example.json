@@ -1,0 +1,16 @@
+{
+  "sensors": [
+    {"type": "sensor.camera.rgb", "x": 0.1, "y": -0.35, "z": 2.25, "roll": 0.0, "pitch": 0.0, "yaw": -54.5, "width": 384, "height": 384, "fov": 60, "id": "rgb_1"},
+    {"type": "sensor.camera.rgb", "x": 0.35, "y": 0.0, "z": 2.25, "roll": 0.0, "pitch": 0.0, "yaw": 0.0, "width": 384, "height": 384, "fov": 60, "id": "rgb_2"},
+    {"type": "sensor.camera.rgb", "x": 0.1, "y": 0.35, "z": 2.25, "roll": 0.0, "pitch": 0.0, "yaw": 54.5, "width": 384, "height": 384, "fov": 60, "id": "rgb_3"},
+    {"type": "sensor.lidar.ray_cast", "x": 0.0, "y": 0.0, "z": 2.5, "roll": 0.0, "pitch": 0.0, "yaw": -90.0, "id": "lidar1"},
+    {"type": "sensor.lidar.ray_cast", "x": 0.0, "y": 0.0, "z": 2.5, "roll": 0.0, "pitch": 0.0, "yaw": -270.0, "id": "lidar2"},
+    {"type": "sensor.other.radar", "x": 2.6, "y": 0, "z": 0.6, "roll": 0.0, "pitch": 0.0, "yaw": -45.0, "horizontal_fov": 90, "vertical_fov": 0.1, "id": "radar1"},
+    {"type": "sensor.other.radar", "x": 2.6, "y": 0, "z": 0.6, "roll": 0.0, "pitch": 0.0, "yaw": 45.0, "horizontal_fov": 90, "vertical_fov": 0.1, "id": "radar2"},
+    {"type": "sensor.other.radar", "x": -2.6, "y": 0, "z": 0.6, "roll": 0.0, "pitch": 0.0, "yaw": 135, "horizontal_fov": 90, "vertical_fov": 0.1, "id": "radar3"},
+    {"type": "sensor.other.radar", "x": -2.6, "y": 0, "z": 0.6, "roll": 0.0, "pitch": 0.0, "yaw": 225, "horizontal_fov": 90, "vertical_fov": 0.1, "id": "radar4"},
+    {"type": "sensor.other.imu", "x": 0.0, "y": 0.0, "z": 0.0, "roll": 0.0, "pitch": 0.0, "yaw": 0.0, "sensor_tick": 0.05, "id": "imu"},
+    {"type": "sensor.other.gnss", "x": 0.0, "y": 0.0, "z": 0.0, "roll": 0.0, "pitch": 0.0, "yaw": 0.0, "sensor_tick": 0.01, "id": "gps"},
+    {"type": "sensor.speedometer", "reading_frequency": 20, "id": "speed"}
+  ]
+}

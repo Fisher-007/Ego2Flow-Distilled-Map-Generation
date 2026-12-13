@@ -7,7 +7,6 @@ from scripts.build.configure_saved_signal_volumes import transform, transform_er
 
 
 def material_snapshot(material):
-    """Keep material values across level loads, without retaining transient UObjects."""
     import unreal
     if material is None:
         return None
@@ -31,7 +30,6 @@ def material_snapshot(material):
 
 
 def restore_material(component, index, saved):
-    """Restore values on the new component's MID so Blueprint references stay live."""
     import unreal
     if saved is None or saved['kind'] == 'asset':
         material = unreal.load_object(None, saved['path']) if saved else None
@@ -66,7 +64,6 @@ def restore_material(component, index, saved):
 
 
 def controller_snapshot():
-    """Read saved membership and phase data without changing controller state."""
     import unreal
     groups = []
     for group in unreal.EditorLevelLibrary.get_all_level_actors():
@@ -125,8 +122,6 @@ def configure(source_map, target_map, signal_ids, output):
 
     requested_signal_ids = list(signal_ids)
     source_actors = signals()
-    # Package remapping changes every instance of a copied Blueprint class.
-    # Preserve those dependent instances even when only some IDs initiated it.
     source_classes = {actor.get_class().get_path_name() for actor in source_actors.values()}
     for actor in level.get_all_level_actors():
         if actor.get_class().get_path_name() in source_classes:
@@ -135,8 +130,6 @@ def configure(source_map, target_map, signal_ids, output):
     signal_ids = list(source_actors)
     before = {sid: snapshot(actor) for sid, actor in source_actors.items()}
     source_controllers = controller_snapshot()
-    # A copied Blueprint class can reconstruct SCS components from class defaults.
-    # Carry the already placed source instance overrides to the copied class.
     instances = {}
     for sid, actor in source_actors.items():
         box = actor.get_components_by_class(unreal.BoxComponent)[0]
@@ -160,13 +153,11 @@ def configure(source_map, target_map, signal_ids, output):
     for sid, actor in source_actors.items():
         source = actor.get_class().get_path_name().split('.')[0]
         if source not in targets_by_source:
-            # Keep each source class identifiable, including stock companion classes.
             target = target_map.rsplit('/', 1)[0] + '/Signals/' + sid + '/' + source.rsplit('/', 1)[-1]
             targets_by_source[source] = target
             packages[source] = target
         blueprints[sid] = targets_by_source[source]
     for source in packages:
-        # The level package is already loaded; EditorAssetLibrary excludes maps.
         if source == source_map:
             continue
         if assets.load_asset(source) is None:
@@ -175,8 +166,6 @@ def configure(source_map, target_map, signal_ids, output):
         raise RuntimeError('Cannot copy map with private Blueprint references')
     if not level.load_level(target_map):
         raise RuntimeError('Cannot load copied map')
-    # Persist the remapped private class references before compiling those classes.
-    # Compile while the target map is unloaded so placed components are not reinstanced.
     copied_before_compile = {sid: snapshot(a) for sid, a in signals().items()}
     if not level.save_current_level():
         raise RuntimeError('Cannot save copied private class references')
@@ -200,10 +189,6 @@ def configure(source_map, target_map, signal_ids, output):
         actual = actor.get_class().get_path_name().split('.')[0]
         if actual == expected:
             continue
-        # Rooted stock assets can be copied without AdvancedCopy replacing their
-        # placed instances. Convert only the affected copied-world actor. The
-        # commandlet's empty editor selection makes ConvertActors' return empty
-        # even when the actual conversion succeeds; inspect the world instead.
         name, label = actor.get_name(), actor.get_actor_label()
         actor_transform = transform(actor.get_actor_transform())
         generated_class = assets.load_blueprint_class(expected)
@@ -277,9 +262,6 @@ def configure(source_map, target_map, signal_ids, output):
                             material_restore=material_records,
                             preserved_transform_errors=errors, extent_error_m=extent_error_m,
                             actual_callback_bindings=bindings))
-    # Blueprint reconstruction invalidates serialized component references in
-    # controllers. Reconnect the saved members through the existing native API;
-    # keep each controller object and its phase data intact.
     controllers_before_reconnect = controller_snapshot()
     actors_by_name = {actor.get_name(): actor for actor in level.get_all_level_actors()}
     for group_state in source_controllers:
@@ -317,6 +299,6 @@ def configure(source_map, target_map, signal_ids, output):
                   controllers_before_reconnect=controllers_before_reconnect,
                   target_controllers=target_controllers,
                   signals=records, copied_before_compile=copied_before_compile, source_displays_and_actor_anchors_unchanged=True,
-                  scope='Persistent private Blueprint event graph only; cold read and native lifecycle checks remain required.')
+                  scope='Saved Blueprint event graph. Verify overlap events after restarting CARLA.')
     Path(output).write_text(json.dumps(report, indent=2) + '\n')
     return report

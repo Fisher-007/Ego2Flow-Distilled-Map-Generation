@@ -1,4 +1,4 @@
-"""Compute paired trajectory errors on a common future time grid."""
+"""Compare trajectories predicted from simulated and real images."""
 import math
 
 FRAME = 'anchor_ego_forward_left_m'
@@ -30,8 +30,8 @@ def trajectory(row, count):
     return points
 
 
-def errors(prediction, reference):
-    distance = [math.hypot(p[0] - r[0], p[1] - r[1]) for p, r in zip(prediction, reference)]
+def errors(simulated, real):
+    distance = [math.hypot(s[0] - r[0], s[1] - r[1]) for s, r in zip(simulated, real)]
     cumulative = []
     total = 0.0
     for count, value in enumerate(distance, 1):
@@ -41,23 +41,20 @@ def errors(prediction, reference):
                 ade_by_horizon_m=cumulative)
 
 
-def score(real, simulated, reference):
-    times = validate_axis(reference)
-    for value in (real, simulated):
-        if validate_axis(value) != times:
-            raise ValueError('Real/simulation/reference time grids differ')
+def score(real, simulated, *, inputs=None):
+    times = validate_axis(real)
+    if validate_axis(simulated) != times or (inputs is not None and validate_axis(inputs) != times):
+        raise ValueError('Input and prediction time grids differ')
     if not real.get('model') or real['model'] != simulated.get('model'):
         raise ValueError('Both sides must use the same recorded model, checkpoint and inference settings')
     if not all(key in real['model'] for key in ('name', 'checkpoint', 'settings')):
         raise ValueError('Model metadata needs name, checkpoint and settings')
-    truth, left, right = map(case_index, (reference, real, simulated))
-    if not truth or set(left) - truth.keys() or set(right) - truth.keys():
-        raise ValueError('Predictions have unknown cases, or references are empty')
+    left, right = case_index(real), case_index(simulated)
+    requested = case_index(inputs) if inputs is not None else left | right
+    if not requested or left.keys() - requested.keys() or right.keys() - requested.keys():
+        raise ValueError('Predictions have unknown cases, or the case list is empty')
     rows = []
-    for identity, label in truth.items():
-        target = trajectory(label, len(times))
-        if target is None:
-            raise ValueError('Invalid future reference for ' + identity)
+    for identity in requested:
         predictions, failures = {}, {}
         for side, index in (('real', left), ('sim', right)):
             item = index.get(identity)
@@ -65,29 +62,18 @@ def score(real, simulated, reference):
             if item and item.get('valid') is True and points is not None:
                 predictions[side] = points
             else:
-                failures[side] = ((item or {}).get('error') or 'Missing, invalid or non-finite trajectory')
-        row = dict(case_id=identity, failures=failures, real_vs_reference=None,
-                   sim_vs_reference=None, sim_vs_real=None)
-        for side, points in predictions.items():
-            row[side + '_vs_reference'] = errors(points, target)
-        if len(predictions) == 2:
-            row['sim_vs_real'] = errors(predictions['sim'], predictions['real'])
-        rows.append(row)
-    def aggregate(selected):
-        result = {}
-        for metric in ('real_vs_reference', 'sim_vs_reference', 'sim_vs_real'):
-            values = [r[metric] for r in selected if r[metric] is not None]
-            result[metric] = dict(valid_cases=len(values),
-                ade_m=sum(v['ade_m'] for v in values) / len(values) if values else None,
-                fde_m=sum(v['fde_m'] for v in values) / len(values) if values else None,
-                by_horizon=[dict(time_s=t,
-                    ade_m=sum(v['ade_by_horizon_m'][i] for v in values) / len(values) if values else None,
-                    fde_m=sum(v['error_by_time_m'][i] for v in values) / len(values) if values else None)
-                    for i, t in enumerate(times)])
-        return result
-    paired = [r for r in rows if r['sim_vs_real'] is not None]
+                failures[side] = (item or {}).get('error') or 'Missing, invalid or non-finite trajectory'
+        comparison = None if failures else errors(predictions['sim'], predictions['real'])
+        rows.append(dict(case_id=identity, failures=failures, sim_vs_real=comparison))
+
+    paired = [row['sim_vs_real'] for row in rows if row['sim_vs_real'] is not None]
+    count = len(paired)
+    horizons = [dict(time_s=t,
+                     ade_m=sum(v['ade_by_horizon_m'][i] for v in paired) / count if count else None,
+                     fde_m=sum(v['error_by_time_m'][i] for v in paired) / count if count else None)
+                for i, t in enumerate(times)]
+    summary = dict(valid_cases=count, ade_m=horizons[-1]['ade_m'], fde_m=horizons[-1]['fde_m'],
+                   by_horizon=horizons)
     return dict(coordinate_frame=FRAME, future_times_s=times, model=real['model'],
-                requested_cases=len(rows), paired_valid_cases=len(paired), cases=rows,
-                all_valid_summary=aggregate(rows), paired_cases_summary=aggregate(paired),
-                interpretation='Open-loop trajectory errors with valid-case coverage. '
-                               'Metrics are null when no valid cases are available.')
+                requested_cases=len(rows), paired_valid_cases=count, cases=rows,
+                paired_cases_summary=dict(sim_vs_real=summary))

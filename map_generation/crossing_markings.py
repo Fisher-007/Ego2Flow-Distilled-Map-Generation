@@ -1,4 +1,4 @@
-"""Realize graph-selected AV2 crossing edges on their physical road support."""
+"""Place AV2 crosswalk markings on the road mesh."""
 import numpy as np
 import shapely
 
@@ -6,7 +6,6 @@ from map_generation.road_markings import RoadSurface, source_surface_layers
 
 
 def boundary_bar_direction(edges):
-    """Common bar axis for a source crossing with unequal long boundaries."""
     a, b = edges
     if np.linalg.norm(a[0]-b[0])+np.linalg.norm(a[-1]-b[-1]) > np.linalg.norm(a[0]-b[-1])+np.linalg.norm(a[-1]-b[0]):
         b = b[::-1]
@@ -16,7 +15,6 @@ def boundary_bar_direction(edges):
 
 
 def zebra_paint(edges, spec):
-    """Keep the source extent while allowing a measured common stripe axis."""
     a, b = edges
     if np.linalg.norm(a[0]-b[0])+np.linalg.norm(a[-1]-b[-1]) > np.linalg.norm(a[0]-b[-1])+np.linalg.norm(a[-1]-b[0]):
         b = b[::-1]
@@ -39,9 +37,36 @@ def zebra_paint(edges, spec):
         ]).buffer(width/2, cap_style='flat', join_style='mitre')
             for i in range(first, last+1)]
     else:
-        # A common display axis keeps unequal source boundaries from fanning bars.
         return zebra_paint(edges, dict(spec, bar_direction_xy=boundary_bar_direction(edges).tolist()))
     return shapely.union_all(stripes).intersection(extent)
+
+
+def crossing_paint(edges, spec):
+    pattern = spec.get('pattern', 'zebra')
+    if pattern == 'zebra' and 'bars' not in spec:
+        return zebra_paint(edges, spec)
+    borders = []
+    if pattern in ('parallel_boundaries', 'ladder'):
+        borders = [shapely.LineString(edge).buffer(
+            spec['width_m']/2, cap_style='flat', join_style='mitre') for edge in edges]
+        if pattern == 'parallel_boundaries':
+            return shapely.union_all(borders)
+    elif pattern != 'zebra':
+        raise ValueError('Crossing pattern has no construction: '+pattern)
+
+    a, b = edges
+    if np.linalg.norm(a[0]-b[0])+np.linalg.norm(a[-1]-b[-1]) > np.linalg.norm(a[0]-b[-1])+np.linalg.norm(a[-1]-b[0]):
+        b = b[::-1]
+    extent = shapely.make_valid(shapely.Polygon(np.concatenate([a, b[::-1]])))
+    direction = (np.asarray(spec['bar_direction_xy'], dtype=float) if 'bar_direction_xy' in spec
+                 else boundary_bar_direction(edges))
+    direction = direction / np.linalg.norm(direction)
+    length = float(np.ptp(np.concatenate(edges) @ direction))+1.
+    stripes = [shapely.LineString([
+        np.asarray(bar['center_xy']) - direction * length,
+        np.asarray(bar['center_xy']) + direction * length
+    ]).buffer(bar['width_m']/2, cap_style='flat', join_style='mitre') for bar in spec['bars']]
+    return shapely.union_all([shapely.union_all(stripes).intersection(extent), *borders])
 
 
 def build_crossings(scene, roads, conditions):
@@ -53,38 +78,13 @@ def build_crossings(scene, roads, conditions):
         source = assets[row['source_id']]
         spec = row['native_construction']['settings']
         edges = [np.asarray(source[k], dtype=float)[:, :2] for k in ('edge1', 'edge2')]
-        if spec['pattern'] == 'parallel_boundaries':
-            paint = shapely.union_all([shapely.LineString(edge).buffer(
-                spec['width_m']/2, cap_style='flat', join_style='mitre') for edge in edges])
-        elif spec['pattern'] == 'zebra':
-            if 'bar_direction_xy' not in spec:
-                spec = dict(spec, bar_direction_xy=boundary_bar_direction(edges).tolist(),
-                    axis_method='retained_source_boundary_normal',
-                    axis_provenance='Common display axis inferred from retained source boundaries; stripe phase and spacing follow the selected display conditions.')
-                row['native_construction']['settings'] = spec
-            paint = zebra_paint(edges, spec)
-        elif spec['pattern'] == 'ladder':
-            # Explicit source measurements retain irregular stripe phase/spacing.
-            a, b = edges
-            if np.linalg.norm(a[0]-b[0])+np.linalg.norm(a[-1]-b[-1]) > np.linalg.norm(a[0]-b[-1])+np.linalg.norm(a[-1]-b[0]):
-                b = b[::-1]
-            direction = np.asarray(spec['bar_direction_xy'], dtype=float)
-            direction /= np.linalg.norm(direction)
-            extent = shapely.make_valid(shapely.Polygon(np.concatenate([a, b[::-1]])))
-            length = float(np.ptp(np.concatenate(edges) @ direction)) + 1.
-            stripes = [shapely.LineString([
-                np.asarray(bar['center_xy']) - direction * length,
-                np.asarray(bar['center_xy']) + direction * length
-            ]).buffer(bar['width_m']/2, cap_style='flat', join_style='mitre')
-                for bar in spec['bars']]
-            borders = [shapely.LineString(edge).buffer(
-                spec['width_m']/2, cap_style='flat', join_style='mitre') for edge in edges]
-            paint = shapely.union_all([shapely.union_all(stripes).intersection(extent), *borders])
-        else:
-            raise ValueError('Crossing pattern has no construction: '+spec['pattern'])
-        shapes.append(paint)
+        if spec['pattern'] == 'zebra' and 'bar_direction_xy' not in spec:
+            spec = dict(spec, bar_direction_xy=boundary_bar_direction(edges).tolist(),
+                axis_method='retained_source_boundary_normal',
+                axis_provenance='Common display axis inferred from retained source boundaries; stripe phase and spacing follow the selected display conditions.')
+            row['native_construction']['settings'] = spec
+        shapes.append(crossing_paint(edges, spec))
     _, supports = source_surface_layers(scene, roads)
-    # Source crossing geometry uses the retained ground layer, excluding overpasses.
     surface = RoadSurface(dict(meshes=supports[0.]), shapely.union_all(shapes))
     meshes, records = [], []
     for row, paint in zip(selected, shapes):
@@ -101,9 +101,11 @@ def build_crossings(scene, roads, conditions):
             faces=np.arange(triangles.size//3).reshape(-1, 3).tolist(),
             semantic_class='RoadLines', semantic_id=24, ue_asset_category='RoadLine',
             collision_required='NoCollision', cast_shadow_required=False))
+        if 'material_rgba' in spec:
+            meshes[-1]['material_rgba'] = spec['material_rgba']
     report = dict(source_crossings=len(selected), records=records,
         triangles=sum(len(m['faces']) for m in meshes),
-        scope='Source crossing extents and explicit display pattern; native visual review follows.')
+        scope='Crosswalk extents and paint pattern for visual review in CARLA.')
     report['passed'] = bool(records) and all(r['realized_area_m2'] > 0 and
         r['projection']['max_interpolation_gap_m'] <= .001 for r in records)
     return dict(frame='SceneIR/Blender ENU metres', meshes=meshes, report=report)

@@ -1,4 +1,4 @@
-"""Replace only selected outer building masses by source-conditioned assets."""
+"""Replace selected building volumes with detailed facade assets."""
 import argparse,json,os,re,subprocess
 from pathlib import Path
 
@@ -74,8 +74,6 @@ def configure(map_path,root,materials_file,output,textures_only=False,reuse_mate
             mesh=c.get_editor_property('static_mesh')
             if mesh and '/Static/Building/' in mesh.get_path_name() and c.is_visible():
                 complete_targets.append(c)
-                # Reimport can replace this same mesh asset and reset its slots.
-                # Capture actual component materials before importing any FBX.
                 retained_slot_materials[c.get_path_name()]={
                     str(slot.get_editor_property('material_slot_name')):c.get_material(i)
                     for i,slot in enumerate(mesh.get_editor_property('static_materials'))}
@@ -118,8 +116,6 @@ def configure(map_path,root,materials_file,output,textures_only=False,reuse_mate
         meshes=[imported_by_name[k] for k in (row['mesh'],'frontage_'+row['mesh']) if k in imported_by_name]
         if len(meshes)!=1:raise ValueError('Cannot match imported building: '+row['mesh'])
         mesh=meshes[0];x,y=row['old_bounds_center_xy_m'];matches=[]
-        # These detailed facade components already exclude distance-field
-        # lighting below. Avoid generating that unused volume during import.
         settings=unreal.EditorStaticMeshLibrary.get_lod_build_settings(mesh,0)
         settings.distance_field_resolution_scale=0.
         unreal.EditorStaticMeshLibrary.set_lod_build_settings(mesh,0,settings)
@@ -183,7 +179,6 @@ def configure(map_path,root,materials_file,output,textures_only=False,reuse_mate
         for c in complete_targets:
             retired.append(dict(component=c.get_path_name(),mesh=c.get_editor_property('static_mesh').get_path_name()))
             c.set_visibility(False);c.set_hidden_in_game(True);c.set_collision_profile_name('NoCollision')
-        # Retire source masses after importing their replacements.
         if len(records)!=len(assets['buildings']):
             raise RuntimeError('Complete building replacement did not install every exported source solid')
     support=[];actors={a.get_actor_label():a for a in level.get_all_level_actors()}

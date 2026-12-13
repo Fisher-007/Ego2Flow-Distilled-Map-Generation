@@ -1,9 +1,4 @@
-"""Export closed source-supported partitions with connected outward-facing faces.
-
-Run with Blender --background --python this_file -- --input partitions.json
---output directory. Objects use local ENU vertices, faces and an explicit
-asset_origin_enu_m, as in the existing partition importer.
-"""
+"""Export closed partitions with outward-facing surfaces."""
 import argparse
 import json
 from pathlib import Path
@@ -26,8 +21,6 @@ def export(source, output):
         mesh.update()
         bm = bmesh.new()
         bm.from_mesh(mesh)
-        # Reorienting disconnected triangle soup can flip individual top and
-        # bottom faces independently. Join shared vertices before orientation.
         bmesh.ops.remove_doubles(bm, verts=list(bm.verts), dist=1e-6)
         bmesh.ops.recalc_face_normals(bm, faces=list(bm.faces))
         open_edges = sum(not edge.is_manifold for edge in bm.edges)

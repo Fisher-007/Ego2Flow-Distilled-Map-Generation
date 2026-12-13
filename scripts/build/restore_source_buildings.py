@@ -64,7 +64,7 @@ def configure(map_path,subset_file,output):
         before_source_buildings=len(intended)-len(absent),restored=records,missing_after=missing,
         maximum_bounds_error_cm=max(r['bounds_error_cm']for r in records),material=material.get_path_name(),
         passed=not missing and all(r['bounds_error_cm']<=.2 for r in records),saved=False,
-        scope='Restore actual absent source geometry; native runtime collision/render acceptance remains separate.')
+        scope='Restored building geometry. Check collision and appearance in CARLA.')
     Path(output).write_text(json.dumps(report,indent=2)+'\n')
     if not report['passed']:raise ValueError('Source building restoration geometry failed')
     report['saved']=bool(level.save_current_level())

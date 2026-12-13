@@ -5,10 +5,6 @@ from scipy.spatial.transform import Rotation
 
 
 def fit_lidar_rectangle(poses, intrinsics, observations, depth_support, reference_face=None):
-    """Recover a rigid rectangular face, including observed pitch and roll.
-
-    Fit the selected LiDAR face points and calibrated image corners jointly.
-    """
     points = np.asarray(depth_support['local_points_m'], float)
     plane_center = points.mean(0)
     _, singular_values, axes = np.linalg.svd(points-plane_center, full_matrices=False)
@@ -84,14 +80,11 @@ def fit_lidar_rectangle(poses, intrinsics, observations, depth_support, referenc
         joint_weighted_squared_residual=float(2*fitted.cost),
         shared_plane_sign_id=reference_face['id'] if reference_face else None,
         raw_ray_plane_corners_xyz_m=raw.tolist(), up_xyz=basis[:, 1].tolist(),
-        scope='Selected source LiDAR plane and calibrated face corners determine metric pose and size, including tilt. Sparse scans, manual pixel corners and source timing remain measurement uncertainty; native installation/view validation required.')
+        scope='Pose, size, and tilt from a LiDAR plane and image corners. Sparse returns, corner selection, and timing '
+              'affect accuracy. Verify the installed sign in source views.')
 
 
 def fit_vertical_lidar_plane(points, *, max_tilt_deg):
-    """Fit a vertical face within the supplied tilt tolerance.
-
-    Check the measured plane against max_tilt_deg before fitting its XY normal.
-    """
     points = np.asarray(points, float)
     center = points.mean(0)
     _, singular_values, axes = np.linalg.svd(points-center, full_matrices=False)

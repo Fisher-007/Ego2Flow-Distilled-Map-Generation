@@ -89,18 +89,13 @@ def main():
             row.update(status="no_exported_road", hits=[])
         else:
             heights = plane_z(triangles[ids], np.tile(xy, (len(ids), 1)))
-            # Probe the selected source layer and record competing intersections.
             top = float(heights[np.argmin(abs(heights-xyz[2]))]) if args.all_roads else float(heights.max())
-            # project_point uses a single blocking SensorTrace query. cast_ray
-            # instead reports OverlapChannel volumes, including initial overlaps
-            # with invisible signal/route triggers at the ray's start position.
             queries.append((index, xy.tolist(), top, 2. if args.all_roads else top - float(heights.min()) + 2))
             row.update(expected_road_z_m=top, exported_surface_heights_m=heights.tolist(),
                        physical_minus_source_center_z_m=top - xyz[2])
         rows.append(row)
     import multiprocessing
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    # Queue read-only RPC queries through independent clients.
     with multiprocessing.get_context("spawn").Pool(args.query_workers, initializer=initialize_queries,
                                                     initargs=(args.port,)) as pool:
         for completed, (index, positions) in enumerate(pool.imap(query_collision, queries, chunksize=16), 1):
@@ -128,7 +123,7 @@ def main():
                          source_lane_ids=sorted(selected_ids) if selected_ids is not None else None,
                          sampled_source_lane_ids=sorted({r["source_lane_id"] for r in rows}),
                          maximum_longitudinal_spacing_m=args.spacing_m if args.all_roads else None),
-        "scope": "First blocking hit on CARLA SensorTrace with the imported collision setup. Overlap-only trigger volumes are excluded by this channel; vehicle wheel contact and driving remain separate checks.",
+        "scope": "First blocking hit on the CARLA sensor channel. Check vehicle collision, wheel support, and driving separately.",
         "sample_count": len(rows), "tolerance_m": args.tolerance_m,
         "status_counts": {name: sum(row["status"] == name for row in rows)
                           for name in ("matched", "no_exported_road", "no_collision_hit", "height_mismatch")},

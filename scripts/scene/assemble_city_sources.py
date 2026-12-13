@@ -1,4 +1,4 @@
-"""Prepare an explicitly reviewed AV2 source assembly for the shared scene reader."""
+"""Assemble AV2 source data for the scene reader."""
 
 import argparse
 import json

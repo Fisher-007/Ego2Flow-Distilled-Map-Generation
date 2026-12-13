@@ -10,7 +10,6 @@ import time
 
 
 def exported_paint_object(mesh_name, fbx, asset_report):
-    """Match the exported name after UE replaces Blender's dotted suffix."""
     rows=json.loads(Path(asset_report).read_text())['objects']
     matches=[row for row in rows if any(mesh_name in (name, name.replace('.', '_'))
              for name in (row['name'], Path(fbx).stem+'_'+row['name']))]
@@ -20,7 +19,6 @@ def exported_paint_object(mesh_name, fbx, asset_report):
 
 
 def exported_origin(mesh_name, fbx, asset_report):
-    """Resolve an exported object's local ENU origin, including UE's FBX prefix."""
     if not asset_report:
         return [0., 0., 0.]
     row=exported_paint_object(mesh_name, fbx, asset_report)
@@ -28,7 +26,6 @@ def exported_origin(mesh_name, fbx, asset_report):
 
 
 def exported_material_key(row):
-    """Keep observed colors per object and use the exported road paint palette."""
     material=row.get('material','')
     if material.startswith('observed_paint_'):
         return row['name']
@@ -38,7 +35,6 @@ def exported_material_key(row):
 
 
 def source_paint_material(unreal, package, color, asset_report):
-    """Initialize missing native paint from its explicit exported material inputs."""
     if not asset_report:
         raise ValueError('First paint import requires an export material report')
     rows=json.loads(Path(asset_report).read_text())['objects']
@@ -62,11 +58,10 @@ def source_paint_material(unreal, package, color, asset_report):
         edit.connect_material_property(node,'',getattr(unreal.MaterialProperty,property_name))
     edit.recompile_material(material);lib.save_loaded_asset(material,only_if_is_dirty=False)
     return material,dict(material=material.get_path_name(),source_report=str(asset_report),
-                         exported_inputs=spec,scope='Explicit exported paint palette; native visual reflectance remains to be reviewed.')
+                         exported_inputs=spec,scope='Exported marking colors for review under native lighting.')
 
 
 def select_paint_material(unreal, package, mesh_name, fbx, asset_report, colors, initialized_materials):
-    """Honor explicit source colors while reusing established white/yellow paint."""
     if asset_report:
         row=exported_paint_object(mesh_name, fbx, asset_report)
         if row.get('material','').startswith('observed_paint_'):
@@ -104,8 +99,6 @@ def configure(source,target,fbx,output,role='observed_av2_crosswalks',in_place=F
         for c in actor.get_components_by_class(unreal.StaticMeshComponent):
             mesh=c.get_editor_property('static_mesh')
             if mesh and '/Static/RoadLine/' in mesh.get_path_name():
-                # Existing inferred paint is replaceable by explicit identity;
-                # source paint still supplies the established material palette.
                 if 'outer_markings' not in mesh.get_name():
                     for color in ['white','yellow']:
                         if color in mesh.get_name():colors[color]=c.get_material(0)
@@ -150,7 +143,6 @@ def configure(source,target,fbx,output,role='observed_av2_crosswalks',in_place=F
 
 
 def verify_saved(target, source_report, output):
-    """Reopen a saved map and inspect declared paint bindings without editing."""
     import unreal
     prior=json.loads(Path(source_report).read_text())
     if prior['map']!=target:raise ValueError('Paint report belongs to a different map')
@@ -186,7 +178,8 @@ def verify_saved(target, source_report, output):
         expected_meshes=len(expected),persisted_components=sum(map(len,found.values())),
         wrong_counts=wrong_counts,property_errors=errors,components=found,
         reopened_saved_map=True,map_modified=False,passed=not wrong_counts and not errors,
-        scope='Exact declared paint asset identities, bindings, export-origin placement within 1 mm, visibility and no-collision state on map reopen. Pixel appearance and driving remain separate.')
+        scope='Saved markings checked for asset identity, bindings, placement within 1 mm, visibility, and disabled '
+              'collision. Verify rendering and driving separately.')
     Path(output).write_text(json.dumps(report,indent=2)+'\n')
     if not report['passed']:raise RuntimeError('Saved paint verification failed; see report')
 

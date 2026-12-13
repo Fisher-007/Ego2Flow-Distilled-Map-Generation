@@ -10,7 +10,6 @@ import shapely
 
 
 def inferred_lane_conflicts(canopy, roads, clearance_m=4.5):
-    """Review inferred trunks against the final lane layer and vehicle headroom."""
     from map_generation.av2_surfaces import plane_z
     rows=[dict(item,candidate=i) for i,item in enumerate(canopy['canopy_candidates'])
           if item.get('context_kind')=='inferred_outer']
@@ -19,7 +18,6 @@ def inferred_lane_conflicts(canopy, roads, clearance_m=4.5):
     heights=np.asarray([x['target_height_m'] for x in rows])
     tree=shapely.STRtree(shapely.points(points[:,:2]));conflicts={}
     for mesh in roads['meshes']:
-        # Shared paving has no lane ownership and is not itself a traffic lane.
         if not mesh.get('source_lane_id') or not mesh['faces']:continue
         tri=np.asarray(mesh['vertices'])[mesh['faces']]
         pairs=tree.query(shapely.polygons(tri[:,:,:2]),predicate='intersects')
@@ -70,7 +68,6 @@ def main():
     patches=[]
     for patch in spec['reviewed_landcover_patches']:
         source=Path(patch['ground_root']);grid=read(source/'ground_mask.json')
-        # Patches use the same reviewed local frame as the supplied city scene.
         if scene['coordinates']['origin_city_xyz']!=patch['origin_city_xyz']:
             raise ValueError('Reviewed land-cover patch needs source-frame registration before reuse')
         lower,upper=map(np.asarray,(grid['lower'],grid['upper']));size=grid['size']

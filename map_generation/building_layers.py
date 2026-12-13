@@ -1,7 +1,4 @@
-"""Construct non-overlapping solid cells from source-tagged building levels.
-
-Each cell records its contributing source masses and vertical extent.
-"""
+"""Construct non-overlapping solid cells from source-tagged building levels."""
 from copy import deepcopy
 from collections import defaultdict
 import numpy as np
@@ -14,7 +11,6 @@ from .building_passages import tagged_lower_envelope, realize as realize_passage
 
 
 def union_solids(buildings, grid_m=1e-5):
-    """Partition the union of vertical prisms; retain gaps between their levels."""
     if not buildings:
         return [], dict(input_count=0, output_count=0)
     shapes = [set_precision(Polygon(b['exterior'], b['holes']), grid_m) for b in buildings]
@@ -36,7 +32,6 @@ def union_solids(buildings, grid_m=1e-5):
             else:
                 merged.append([low, high, [i]])
         for low, high, ids in merged:
-            # Ownership selects metadata only; the complete union is unchanged.
             owner = min(ids, key=lambda i: (shapes[i].area, buildings[i]['id']))
             key = (float(low), float(high), owner, tuple(sorted(ids)))
             groups[key].append(cell)
@@ -99,13 +94,13 @@ def realize(scene, map_key=None, default_clearance_m=4.5, lateral_margin_m=.3,
     report = dict(elevated_source_parts=elevated, underground_source_records=underground,
                   solid_union=union_report, passages=passages,
                   road_map_key=map_key,
-                  scope='Coarse source-conditioned building geometry. Assumed storey heights and missing passage headroom are explicit; native appearance, physical support and driving still require review.')
+                  scope='Coarse building volumes with estimated story heights and passage clearance. Check support, '
+                        'appearance, and driving in CARLA.')
     output['building_layer_review'] = report
     return output, report
 
 
 def measure_solids(buildings, route_points=None, vehicle_width_m=2.2, vehicle_height_m=2.2, routes=None):
-    """Measure true overlap and swept route obstruction, including elevated solids."""
     shapes = [Polygon(b['exterior'], b['holes']) for b in buildings]
     tree = STRtree(shapes)
     overlap, collisions = [], []

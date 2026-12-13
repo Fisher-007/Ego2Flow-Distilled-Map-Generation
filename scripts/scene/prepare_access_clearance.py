@@ -1,4 +1,4 @@
-"""Prepare explicit physical building-clearance constraints for access projection."""
+"""Compute building clearance constraints for access roads."""
 import argparse,json
 from pathlib import Path
 import numpy as np

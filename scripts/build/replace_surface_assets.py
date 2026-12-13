@@ -1,8 +1,4 @@
-"""Clone a native map and replace selected surface and context assets.
-
-Optional inputs update OpenDRIVE and remove inferred vegetation identified
-by the lane-clearance report.
-"""
+"""Clone a native map and replace selected surface and context assets."""
 import argparse
 import json
 import os
@@ -11,6 +7,14 @@ import re
 import shutil
 import subprocess
 import time
+
+
+SURFACE_CATEGORIES = {'road': 'Road', 'road_edge': 'Terrain', 'terrain': 'Terrain'}
+
+
+def surface_mesh_path(package, map_name, kind, asset_name, namespace=None):
+    folder = f'{package}/Static/{SURFACE_CATEGORIES[kind]}/{map_name}'
+    return f'{folder}/{namespace}/{asset_name}' if namespace else f'{folder}/{asset_name}'
 
 
 def configure_in_editor(source, target, assets_file, output, resume_imported=False,
@@ -33,9 +37,9 @@ def configure_in_editor(source, target, assets_file, output, resume_imported=Fal
     elif not level.new_level_from_template(target,source):
         raise RuntimeError('Could not clone source map')
     name=target.rsplit('/',1)[-1]
-    package=(target.split('/Maps/',1)[0]+'/Revisions/'+asset_namespace
-             if in_place else '/Game/MAP'+name)
-    if in_place and library.does_directory_exist(package):
+    package=target.split('/Maps/',1)[0] if in_place else '/Game/MAP'+name
+    staging=package+'/Revisions/'+asset_namespace if in_place else package
+    if in_place and library.does_directory_exist(staging):
         raise ValueError('Choose an unused asset namespace for this surface revision')
     def transform_values(component):
         value = component.get_world_transform()
@@ -45,7 +49,8 @@ def configure_in_editor(source, target, assets_file, output, resume_imported=Fal
     def state(component):
         return {'mesh':component.get_editor_property('static_mesh').get_path_name(),
                 'transform':transform_values(component),
-                'materials':[component.get_material(i).get_path_name() for i in range(component.get_num_materials())]}
+                'materials':[component.get_material(i).get_path_name() for i in range(component.get_num_materials())],
+                'collision_profile':str(component.get_collision_profile_name()), 'collision_mode':str(component.get_collision_enabled())}
 
     context_candidates={}
     context_clearance_m=0.
@@ -76,8 +81,6 @@ def configure_in_editor(source, target, assets_file, output, resume_imported=Fal
     if {kind_of(name) for name in targets}!={'road','terrain','road_edge'}:
         raise ValueError('Expected existing road, terrain and edge surfaces')
     selected_kinds=set(assets.get('surface_kinds',['road','terrain','road_edge']))
-    # Additive support patches have no retired tile. Their material still
-    # comes from the existing visible surface family in the source world.
     reference_materials={}
     for mesh_name,component in targets.items():
         reference_materials.setdefault(kind_of(mesh_name),[component.get_material(i) for i in range(component.get_num_materials())])
@@ -96,7 +99,7 @@ def configure_in_editor(source, target, assets_file, output, resume_imported=Fal
     untouched=[c for c in components if c.get_path_name() not in selected_component_paths]
     before={c.get_path_name():state(c) for c in untouched}
     task=unreal.AssetImportTask()
-    task.filename=assets['fbx'];task.destination_path=package+'/SurfaceImport'
+    task.filename=assets['fbx'];task.destination_path=staging+'/SurfaceImport'
     task.automated=True;task.replace_existing=False;task.save=True
     options=unreal.FbxImportUI()
     options.import_mesh=True;options.import_materials=False;options.import_textures=False
@@ -117,19 +120,25 @@ def configure_in_editor(source, target, assets_file, output, resume_imported=Fal
         kind=entry['kind'];asset_name='map_assets_'+entry['name']
         component=targets.get(asset_name)
         old=component.get_editor_property('static_mesh') if component else None
+        source_profile=str(component.get_collision_profile_name()) if component else None
+        source_mode=component.get_collision_enabled() if component else None
+        profile=entry.get('collision_profile',source_profile)
+        display_only=(profile=='NoCollision' or ('collision_profile' not in entry
+                                                and source_mode==unreal.CollisionEnabled.NO_COLLISION))
         transform=transform_values(component) if component else None
-        materials=material_by_kind.get(kind,reference_materials[kind])
-        category='Road' if kind=='road' else 'Terrain'
-        path=package+'/Static/'+category+'/'+name+'/'+asset_name
+        if kind=='road' and component is not None:
+            materials=[component.get_material(i) for i in range(component.get_num_materials())]
+        else:
+            materials=material_by_kind.get(kind,reference_materials[kind])
+        path=surface_mesh_path(package,name,kind,asset_name,asset_namespace if in_place else None)
         precision=entry.get('native_precision')
         if resume_imported:
-            original=None if library.does_asset_exist(path) else package+'/SurfaceImport/'+asset_name
+            original=None if library.does_asset_exist(path) else staging+'/SurfaceImport/'+asset_name
             missing=original is not None and not library.does_asset_exist(original)
         else:
             original=imported.get(asset_name)
             missing=original is None
         if missing:
-            # Skip source surfaces that collapse at native coordinate precision.
             from map_generation.export_geometry import missing_surface_omission
             reason=missing_surface_omission(entry)
             if reason is not None:
@@ -141,8 +150,6 @@ def configure_in_editor(source, target, assets_file, output, resume_imported=Fal
             raise RuntimeError('Could not move imported surface to semantic folder')
         mesh=library.load_asset(path)
         if entry.get('material_kinds'):
-            # FBX may reorder sections by first use. Bind by the imported
-            # material name, using this source world's existing appearance.
             materials=[]
             for slot in mesh.get_editor_property('static_materials'):
                 slot_kind=str(slot.get_editor_property('imported_material_slot_name'))
@@ -150,8 +157,6 @@ def configure_in_editor(source, target, assets_file, output, resume_imported=Fal
                     raise ValueError('Unexpected imported surface material slot: '+slot_kind)
                 materials.append(reference_materials[slot_kind][0])
         else:
-            # A pure surface can replace a previously mixed tile. Bind and
-            # record only the slots present in the newly imported mesh.
             materials=materials[:len(mesh.get_editor_property('static_materials'))]
         settings=unreal.EditorStaticMeshLibrary.get_lod_build_settings(mesh,0)
         if settings.distance_field_resolution_scale!=0.:
@@ -164,7 +169,6 @@ def configure_in_editor(source, target, assets_file, output, resume_imported=Fal
         source_bounds_error=max(abs(a-b) for a,b in zip(actual,expected))
         comparison='source_bounds'
         if precision and precision['bounds_cm'] is not None:
-            # Check imported bounds against the source envelope and nondegenerate extent.
             inner=precision['bounds_cm']
             outer_low=[100*low[0],-100*high[1],100*low[2]]
             outer_high=[100*high[0],-100*low[1],100*high[2]]
@@ -181,9 +185,13 @@ def configure_in_editor(source, target, assets_file, output, resume_imported=Fal
                 asset=path,expected_bounds_cm=expected,actual_bounds_cm=actual,
                 maximum_bounds_difference_cm=error),indent=2)+'\n')
             raise ValueError('Imported surface bounds differ by more than 1 mm: '+asset_name)
-        body=mesh.get_editor_property('body_setup')
-        if body.get_editor_property('collision_trace_flag')!=unreal.CollisionTraceFlag.CTF_USE_COMPLEX_AS_SIMPLE:
-            body.set_editor_property('collision_trace_flag',unreal.CollisionTraceFlag.CTF_USE_COMPLEX_AS_SIMPLE)
+        if not display_only:
+            body=mesh.get_editor_property('body_setup')
+            if body.get_editor_property('collision_trace_flag')!=unreal.CollisionTraceFlag.CTF_USE_COMPLEX_AS_SIMPLE:
+                body.set_editor_property('collision_trace_flag',unreal.CollisionTraceFlag.CTF_USE_COMPLEX_AS_SIMPLE)
+            for section in range(mesh.get_num_sections(0)):
+                if not unreal.EditorStaticMeshLibrary.is_section_collision_enabled(mesh,0,section):
+                    unreal.EditorStaticMeshLibrary.enable_section_collision(mesh,True,0,section)
         for i,material in enumerate(materials):
             if mesh.get_material(i)!=material:mesh.set_material(i,material)
         if component:
@@ -192,6 +200,12 @@ def configure_in_editor(source, target, assets_file, output, resume_imported=Fal
             actor=level.spawn_actor_from_object(mesh,unreal.Vector(0,0,0))
             actor.set_actor_label('MAP_Surface_'+entry['name'])
             component=actor.get_component_by_class(unreal.StaticMeshComponent)
+        if profile and ('collision_profile' in entry or str(component.get_collision_profile_name())!=profile):
+            component.set_collision_profile_name(profile)
+        mode=unreal.CollisionEnabled.NO_COLLISION if display_only else source_mode
+        if (mode is not None and (display_only or 'collision_profile' not in entry)
+                and component.get_collision_enabled()!=mode):
+            component.set_collision_enabled(mode)
         origin=entry.get('asset_origin_enu_m')
         if origin is not None:
             component.set_world_location(unreal.Vector(origin[0]*100,-origin[1]*100,origin[2]*100),False,False)
@@ -212,7 +226,9 @@ def configure_in_editor(source, target, assets_file, output, resume_imported=Fal
                         'raw_source_bounds_error_cm':source_bounds_error,'native_precision':precision,
                         'bounds_comparison':comparison,
                         'materials':[m.get_path_name() for m in materials],
-                        'collision':str(unreal.EditorStaticMeshLibrary.get_collision_complexity(mesh)),
+                        'collision':str(unreal.EditorStaticMeshLibrary.get_collision_complexity(mesh)) if mesh.get_editor_property('body_setup') else None,
+                        'display_only':display_only,'component_collision_profile':str(component.get_collision_profile_name()),
+                        'component_collision_mode':str(component.get_collision_enabled()),
                         'asset_origin_enu_m':origin,
                         'transform_unchanged':transform is not None and transform_values(component)==transform,
                         'new_component_at_export_origin':transform is None})

@@ -1,4 +1,4 @@
-"""Assemble source-supported canopy and continuous, explicitly inferred city context."""
+"""Combine observed tree crowns with estimated vegetation."""
 import argparse
 from collections import Counter
 import json
@@ -20,8 +20,6 @@ def nearest_distance(tree, points):
 
 
 def final_support(vertices, faces, xy, allow_missing=False):
-    # Select actual terrain triangles near queries before constructing GEOS
-    # objects; a city ground mesh has millions of faces outside tree locations.
     queries = cKDTree(xy); selected = []
     for start in range(0, len(faces), 200000):
         tri = vertices[faces[start:start+200000]]
@@ -92,8 +90,6 @@ def main():
         data = read(Path(log['evidence']))
         candidates.extend(dict(row, source_log=log['log_id'], source_evidence=log['evidence'],
             context_kind='lidar_supported') for row in data['canopy_candidates'])
-    # Repeated views/logs can describe the same crown; keep its stronger
-    # LiDAR support, retaining duplicate identities in the result.
     observed, rejected, merged = [], [], []
     for item in sorted(candidates, key=lambda x:-x['support_points']):
         center = np.array(item['position_enu_m'][:2]); point = shapely.Point(center)
@@ -109,8 +105,6 @@ def main():
     known_xy = np.array([r['position_enu_m'][:2] for r in observed]); known_tree = cKDTree(known_xy)
     heights = np.array([r['target_height_m'] for r in observed])
     radii = np.array([r['crown_radius_m'] for r in observed])
-    # A jittered lattice extends the reviewed roadside family. It is a
-    # construction choice; positions outside AV2 have no observation identity.
     ground = np.asarray(scene['terrain']['vertices']); faces = np.asarray(scene['terrain']['faces'])
     lo,hi=ground[:,:2].min(0)+5.,ground[:,:2].max(0)-5.
     spacing=settings['outer_spacing_m']

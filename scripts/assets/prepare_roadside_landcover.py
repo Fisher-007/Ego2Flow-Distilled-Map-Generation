@@ -7,7 +7,6 @@ import xml.etree.ElementTree as ET
 
 
 def parking_coverage(root, xy):
-    """Query the same source parking mask used by the native ground material."""
     import cv2
     import numpy as np
     root=Path(root);spec=json.loads((root/'ground_mask.json').read_text())
@@ -52,8 +51,8 @@ def main():
     for name in ['ground_mask.json','ground_mask.png']:shutil.copy2(a.ground_root/name,a.output/name)
     (a.output/'parking.json').write_text(json.dumps({'source':str(a.osm.resolve()),'polygons':rows,
         'projection':'OSM lon/lat -> source horizontal CRS, subtract origin_utm_xy; same local east/north as the map.',
-        'scope':'Source land-cover annotation used as terrain appearance. No new drivable topology, traffic rules or parking task.',
-        'limits':'Current OSM dates differ from AV2; visible parking is checked in source views. Small tree islands and curb geometry are not recovered.'},indent=2)+'\n')
+        'scope':'Terrain materials from source land cover. Driving and parking rules follow the road network.',
+        'limits':'Check parking against AV2 views where OSM dates differ. Small tree islands and curb geometry are outside this layer.'},indent=2)+'\n')
     print({'parking_polygons':len(rows),'output':str(a.output)})
 
 

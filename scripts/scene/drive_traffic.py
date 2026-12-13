@@ -1,8 +1,4 @@
-"""Run a three-vehicle interaction check using source routes and BasicAgent.
-
-A lead-vehicle stop probes following behavior under the supplied signal plan.
-"""
-
+"""Test a three-vehicle interaction with CARLA BasicAgent."""
 import argparse
 import json
 import math
@@ -13,7 +9,6 @@ import sys
 
 
 def cross_route(scene, main_route):
-    """Choose a passenger-legal crossing through the first core landmark."""
     import networkx as nx
     import numpy as np
     from shapely.geometry import LineString, Point
@@ -51,8 +46,6 @@ def cross_route(scene, main_route):
                     continue
                 start = np.asarray(curves[ids[0]].coords[0][:2]) - np.asarray(center.coords[0])
                 end = np.asarray(curves[ids[-1]].coords[-1][:2]) - np.asarray(center.coords[0])
-                # Require opposite sides of the junction and avoid a parallel
-                # route that merely turns through the candidate internal lane.
                 if float(start @ end) >= 0 or abs(float(direction @ start / np.linalg.norm(start))) > 0.75:
                     continue
                 length = sum(curves[i].length for i in ids)
@@ -96,7 +89,7 @@ def main():
     report = {"passed": False, "scene": str(args.scene.resolve()), "route_json": str(args.route_json.resolve()),
               "signal_bindings": str(args.signal_bindings.resolve()), "fixed_delta_seconds": 0.05,
               "camera_sensor_tick_seconds": 0.0,
-              "scope": "Three-car map response check with explicit source routes"}
+              "scope": "Three-vehicle interaction on source routes."}
     world = original_settings = camera = runner = None
     vehicles, sensors, states, collisions = {}, {}, {}, []
     cleanup_errors, rows, vehicle_lengths = [], [], {}
@@ -139,7 +132,6 @@ def main():
                 "other_actor_type": event.other_actor.type_id, "normal_impulse": xyz(event.normal_impulse)}))
             sensors[name] = sensor
         bp = blueprints.find("sensor.camera.rgb")
-        # Match the strict one-RGB-frame-per-world-tick wait below.
         for key, value in {"image_size_x": "640", "image_size_y": "360", "sensor_tick": "0.0"}.items():
             bp.set_attribute(key, value)
         camera = world.spawn_actor(bp, carla.Transform(carla.Location(x=1.5, z=2)), attach_to=vehicles["ego"])

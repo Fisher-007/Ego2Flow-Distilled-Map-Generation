@@ -1,7 +1,4 @@
-"""Fit a common physical surface across selected same-level road overlaps.
-
-A harmonic height field connects perimeter constraints and fixed AV2 surfaces.
-"""
+"""Fit a common physical surface across selected same-level road overlaps."""
 import numpy as np
 import shapely
 from scipy.sparse import coo_matrix, diags
@@ -13,11 +10,6 @@ from .mesh_geometry import spatial_union
 
 
 def profile_height_conditions(xy, profiles, radius_m):
-    """Combine inferred approach profiles on one reviewed physical floor.
-
-    Conflicting coarse heights supply soft evidence for the common surface;
-    measured AV2 contacts remain fixed by the shared-ground solver.
-    """
     total=np.zeros(len(xy));weighted=np.zeros(len(xy));query=shapely.points(xy)
     for profile in profiles:
         points=np.asarray(profile['points_enu_m'],dtype=float)
@@ -30,7 +22,6 @@ def profile_height_conditions(xy, profiles, radius_m):
 
 
 def surface_laplacian(xy, faces):
-    """Assemble triangle FEM stiffness and lumped area using each face's area."""
     tri=xy[faces];x,y=tri[:,:,0],tri[:,:,1]
     twice=(x[:,1]-x[:,0])*(y[:,2]-y[:,0])-(x[:,2]-x[:,0])*(y[:,1]-y[:,0])
     area=abs(twice)/2
@@ -44,7 +35,6 @@ def surface_laplacian(xy, faces):
 
 
 def reference_gradient_rhs(xy, faces, meshes):
-    """Fit the actual parent tangent field, retaining nonzero road grades."""
     triangles=np.concatenate([mesh_triangles(m)for m in meshes])
     normal=np.cross(triangles[:,1]-triangles[:,0],triangles[:,2]-triangles[:,0])
     valid=abs(normal[:,2])>1e-10
@@ -83,28 +73,24 @@ def triangulate_domain(domain, spacing_m):
     unique,inverse=np.unique(np.round(xy.reshape(-1,2),8),axis=0,return_inverse=True)
     faces=inverse.reshape(-1,3);tri=unique[faces]
     area2=np.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0])
-    # Rounding can collapse an already tiny polygon/grid intersection. Drop
-    # those faces before constructing the height system, then compact nodes.
-    faces=faces[abs(area2)>2e-12]
+    valid=abs(area2)>2e-12
+    faces=faces[valid]
+    faces[area2[valid]<0]=faces[area2[valid]<0,::-1]
     used,indices=np.unique(faces,return_inverse=True)
     return unique[used],indices.reshape(-1,3)
 
 
-def clip_outside(mesh,domain):
+def clip_outside(mesh,domain,*,preserve_unselected_winding=False):
     if domain.geom_type=='GeometryCollection':
-        # Keep polygonal components for surface overlays.
         parts=shapely.get_parts(domain)
         domain=shapely.union_all(parts[shapely.area(parts)>0])
     tri=mesh_triangles(mesh);polygons=shapely.polygons(tri[:,:,:2])
     shapely.prepare(domain)
     hit=shapely.intersects(domain,polygons)
     if not hit.any():return mesh
-    # Interior faces vanish exactly. Only boundary-crossing faces need a
-    # polygon difference against a potentially large city support domain.
     boundary=hit & ~shapely.covers(domain,polygons)
     cutting=polygons[boundary]
     if len(cutting) and shapely.get_num_coordinates(domain)>2048:
-        # Clip batches within their complete triangle bounds.
         bounds=shapely.bounds(cutting)
         cells=np.floor((bounds[:,:2]+bounds[:,2:])/40.).astype(np.int64)
         _,owners=np.unique(cells,axis=0,return_inverse=True)
@@ -119,7 +105,6 @@ def clip_outside(mesh,domain):
     try:
         triangulated=shapely.constrained_delaunay_triangles(remnants)
     except shapely.errors.GEOSException:
-        # Normalize collapsed clipping remnants at submicron precision before triangulation.
         repaired=shapely.set_precision(shapely.make_valid(remnants,method='structure',keep_collapsed=False),1e-7)
         precision=dict(grid_m=1e-7,area_change_m2=float(shapely.area(repaired).sum()-shapely.area(remnants).sum()))
         triangulated=shapely.constrained_delaunay_triangles(repaired)
@@ -128,25 +113,17 @@ def clip_outside(mesh,domain):
     xy=shapely.get_coordinates(pieces).reshape(-1,4,2)[:,:3]
     z=plane_heights(np.repeat(tri[boundary][owners],3,axis=0),xy.reshape(-1,2)).reshape(-1,3)
     kept=np.concatenate([tri[~hit],np.concatenate([xy,z[:,:,None]],axis=2)])
-    winding=np.cross(kept[:,1]-kept[:,0],kept[:,2]-kept[:,0])[:,2]
-    kept[winding<0]=kept[winding<0,::-1]
+    orient=kept[int((~hit).sum()):] if preserve_unselected_winding else kept
+    winding=np.cross(orient[:,1]-orient[:,0],orient[:,2]-orient[:,0])[:,2]
+    orient[winding<0]=orient[winding<0,::-1]
     result=dict(mesh,vertices=kept.reshape(-1,3).tolist(),faces=np.arange(kept.size//3).reshape(-1,3).tolist())
     if precision:result['clip_precision_repair']=precision
     return result
 
 
 def remove_cut_boundary_residue(mesh, domain, tolerance_m=2*BOOLEAN_GRID_M):
-    """Remove inferred clipping fragments contained in the Boolean precision band.
-
-    Repeated snapped overlays can leave micrometre-wide strips of a previous
-    elevated road beside its replacement. Native collision cooking can retain
-    those strips. Both their width and every vertex must lie within the known
-    cut precision; observed AV2 meshes and other thin geometry stay intact.
-    """
     if mesh.get('kind') in ('av2_boundary_surface','av2_grounded_junction') or not mesh['faces']:
         return mesh
-    # Observed contacts can leave isolated lines beside the polygonal cut.
-    # GeometryCollection.boundary is undefined; use the actual surface cut.
     parts=shapely.get_parts(domain)
     domain=shapely.union_all(parts[shapely.area(parts)>0])
     tri=mesh_triangles(mesh);xy=tri[:,:,:2]
@@ -167,10 +144,6 @@ def remove_cut_boundary_residue(mesh, domain, tolerance_m=2*BOOLEAN_GRID_M):
 
 
 def preserve_support_instances(roads, selections):
-    """Assign distinct identities to support pieces sharing a patch name.
-
-    Retain source membership and the shared selection alias for each piece.
-    """
     reserved={m['id'] for m in roads['meshes']};seen=set();aliases={};meshes=[];repairs=[]
     for index,mesh in enumerate(roads['meshes']):
         key=mesh['id']
@@ -195,7 +168,6 @@ def preserve_support_instances(roads, selections):
 
 
 def reconstructed_support_selected(mesh, selection):
-    """Select recorded physical reconstruction without reclassifying raw AV2."""
     if mesh['id'] not in selection.get('reconstructed_support_mesh_ids', []):
         return False
     if mesh.get('kind') != 'av2_grounded_junction' or not mesh.get('road_height_reconstruction'):
@@ -204,12 +176,9 @@ def reconstructed_support_selected(mesh, selection):
 
 
 def realize_shared_ground(roads, selections, spacing_m=.5, workers=1):
-    """Consume explicit same-level patch selections; preserve the other meshes."""
     roads,selections=preserve_support_instances(roads,selections)
     if workers>1:return realize_disjoint_patches(roads,selections,spacing_m,workers)
     result=dict(roads, meshes=[dict(m) for m in roads['meshes']]);reviews=[]
-    # Whole-city feedback can contain hundreds of disjoint junctions. Index
-    # original mesh bounds once; each patch replaces only its local entries.
     by_id={m['id']:m for m in result['meshes']}
     originals=list(by_id)
     boxes=[]
@@ -222,7 +191,6 @@ def realize_shared_ground(roads, selections, spacing_m=.5, workers=1):
         region=shapely.Polygon(selection['polygon_xy_m'],selection.get('holes_xy_m',[]))
         candidates=[originals[i] for i in bounds_tree.query(region,predicate='intersects')]
         candidates.extend(key for key,box in created.items() if key in by_id and region.intersects(box))
-        # Select shared support by source connectivity and layer.
         selected_ids=selection.get('mesh_ids')
         if selected_ids is not None:
             candidates=[key for key in candidates if key in selected_ids]
@@ -240,7 +208,6 @@ def realize_shared_ground(roads, selections, spacing_m=.5, workers=1):
         protected=fine+retained
         fine_tri=np.concatenate([mesh_triangles(m) for m in protected]) if protected else np.empty((0,3,3))
         fine_polys=shapely.polygons(fine_tri[:,:,:2]);fine_domain=shapely.union_all(fine_polys)
-        # Keep positive-area polygon components from apron cuts.
         parts=shapely.get_parts(domain);positive=shapely.area(parts)>0
         discarded_zero_area_parts=int((~positive).sum())
         domain=shapely.union_all(parts[positive])
@@ -251,16 +218,13 @@ def realize_shared_ground(roads, selections, spacing_m=.5, workers=1):
         source_domain=domain
         gap=float(selection.get('contact_gap_m',0.))
         if gap:
-            # Close same-layer gaps against retained AV2/floor contacts to attach height constraints.
             coverage=domain.union(fine_domain.intersection(region))
             closed=coverage.buffer(gap/2,join_style='mitre').buffer(-gap/2,join_style='mitre')
             closed=closed.intersection(domain.buffer(gap))
             scopes=selection.get('contact_gap_regions',[])
             if scopes:
-                # Apply the selected contact to its carriageway.
                 scope=shapely.union_all([shapely.Polygon(
                     item['polygon_xy_m'],item.get('holes_xy_m',[])) for item in scopes])
-                # Clip the added candidate at full precision.
                 closed=shapely.set_precision(closed,0).intersection(scope)
                 closed=closed.intersection(region).difference(fine_domain)
                 domain=shapely.set_precision(domain,0).union(closed)
@@ -269,20 +233,13 @@ def realize_shared_ground(roads, selections, spacing_m=.5, workers=1):
         contact_domain=domain
         reviewed_regions=selection.get('reviewed_surface_regions',[])
         if reviewed_regions:
-            # Source-observed pavement can extend beyond a morphological gap
-            # closure. Its explicit same-layer footprint shares this solve,
-            # while observed/fixed support and the selected cut stay intact.
             reviewed=shapely.union_all([shapely.Polygon(
                 item['polygon_xy_m'],item.get('holes_xy_m',[])) for item in reviewed_regions])
             reviewed=reviewed.intersection(region).difference(fine_domain)
             domain=shapely.set_precision(domain,0).union(reviewed)
-        # Closing a narrow gap and clipping its ends can leave contact lines
-        # beside the road polygons. GeometryCollection.boundary is undefined;
-        # retain the actual area before establishing the fixed height anchors.
         parts=shapely.get_parts(domain)
         domain=shapely.union_all(parts[shapely.area(parts)>0])
         if domain.is_empty:
-            # Remove inferred overlap where canonical source surfaces cover the entire patch.
             replacement_domain=retained_observed_overlap
             ids={m['id'] for m in mutable}
             for m in mutable:
@@ -316,13 +273,11 @@ def realize_shared_ground(roads, selections, spacing_m=.5, workers=1):
             z=surface_heights(support,support_tree,xy,'reviewed road patch support')
         fixed_outline=(region.boundary if selection.get('boundary_condition')=='source_approach_cuts'
                        else domain.boundary)
-        # Use the Boolean grid precision for contact tests.
         cut_tolerance_m=2*BOOLEAN_GRID_M
         boundary=shapely.distance(shapely.points(xy),fixed_outline)<=cut_tolerance_m
         exterior_cut_vertices=0
         exterior_cut_height_change_m=0.
         if selection.get('boundary_condition')=='source_approach_cuts':
-            # Anchor the local solve to triangles extending outside the replacement domain.
             exterior=~shapely.covers(region.buffer(cut_tolerance_m),
                 shapely.polygons(support[:,:,:2]))
             cut_ids=np.flatnonzero(boundary)
@@ -339,8 +294,6 @@ def realize_shared_ground(roads, selections, spacing_m=.5, workers=1):
                 exterior_cut_height_change_m=float(np.max(abs(z[ids]-retained_cut_z[supported])))
                 z[ids]=retained_cut_z[supported]
                 exterior_cut_vertices=len(ids)
-        # Anchor observed contacts to AV2 and other contacts to the existing upper surface.
-        # Use the shared precision bound for source-edge queries.
         fine_pairs=shapely.STRtree(fine_polys).query(shapely.points(xy),predicate='dwithin',distance=cut_tolerance_m)
         observed=np.unique(fine_pairs[0])
         if len(observed):z[observed]=surface_heights(fine_tri,shapely.STRtree(fine_polys),xy[observed],'observed patch perimeter')
@@ -355,7 +308,6 @@ def realize_shared_ground(roads, selections, spacing_m=.5, workers=1):
         weights=1/np.maximum(lengths,.1)
         graph=coo_matrix((np.tile(weights,2),(np.r_[edges[:,0],edges[:,1]],np.r_[edges[:,1],edges[:,0]])),shape=(len(xy),len(xy))).tocsr()
         degree=np.asarray(graph.sum(axis=1)).ravel()
-        # Preserve fitted bridge and underpass profiles in the shared-surface solve.
         screen=float(selection.get('profile_screening_weight',0.))
         laplacian=diags(degree*(1+screen))-graph
         if selection.get('height_energy')=='triangle_fem':
@@ -378,12 +330,10 @@ def realize_shared_ground(roads, selections, spacing_m=.5, workers=1):
                 ids=np.flatnonzero(labels==component)
                 anchored=ids[profile_weight[ids]>0]
                 if len(anchored):
-                    # Use source approaches as height anchors for floors enclosed by the solve region.
                     profile_anchored_components.append(dict(
                         vertices=len(ids),source_anchored_vertices=len(anchored),
                         total_profile_weight=float(profile_weight[anchored].sum())))
                     continue
-                # Retain the heights of isolated end caps with one supporting surface.
                 pairs=support_tree.query(shapely.points(xy[ids]),predicate='dwithin',distance=2*BOOLEAN_GRID_M)
                 values=plane_heights(support[pairs[1]],xy[ids[pairs[0]]])
                 if len(np.unique(pairs[0]))!=len(ids) or np.any(abs(values-z[ids[pairs[0]]])>1e-6):
@@ -404,7 +354,6 @@ def realize_shared_ground(roads, selections, spacing_m=.5, workers=1):
              -laplacian[free][:,boundary]@z[boundary])
         solver=selection.get('height_solver','cg')
         if solver=='direct':
-            # Use sparse factorization to retain fixed contacts on thin triangles.
             heights=spsolve(system.tocsc(),rhs)
             if not np.isfinite(heights).all():raise RuntimeError('Shared road ground has no finite direct solution')
         elif solver=='cg':
@@ -422,7 +371,7 @@ def realize_shared_ground(roads, selections, spacing_m=.5, workers=1):
             if clipped['faces']:by_id[m['id']]=clipped
             else:del by_id[m['id']]
         key='inferred_shared_ground_'+str(index)
-        while key in by_id or key in originals:key+='_' # Preserve earlier reviewed support identities.
+        while key in by_id or key in originals:key+='_'
         by_id[key]=dict(id=key,kind='inferred_shared_road_ground',source_lane_id=key,
             source_lane_ids=sorted({source for m in mutable
                 for source in (m.get('source_lane_ids')or [m.get('source_lane_id')])if source}),
@@ -461,7 +410,6 @@ def realize_shared_ground(roads, selections, spacing_m=.5, workers=1):
 
 
 def realize_disjoint_patches(roads,selections,spacing_m,workers):
-    """Solve independent selected junctions concurrently; clip shared meshes once per result."""
     from concurrent.futures import ThreadPoolExecutor
     regions=[shapely.Polygon(s['polygon_xy_m'],s.get('holes_xy_m',[])) for s in selections]
     pairs=shapely.STRtree(regions).query(regions,predicate='intersects')
@@ -503,3 +451,93 @@ def realize_disjoint_patches(roads,selections,spacing_m,workers):
         closure['patch_count']=len(closure['patches']);result['connection_closure']=closure
     remove_zero_area_faces(result)
     return result,reviews
+
+
+def refit_pavement_grade(mesh, selection, band, *, sites=(), pavement=None, measured=()):
+    if not selection.get('evidence'):
+        raise ValueError('Identify the source or measured cross-section for the grade repair')
+    if (mesh.get('kind') in ('av2_boundary_surface', 'av2_grounded_junction')
+            or mesh.get('height_source') in ('observed', 'surveyed', 'source_measured')):
+        raise ValueError('Use the surveyed lane or junction as a fixed pavement reference')
+    raw = np.asarray(mesh['vertices'], dtype=float)
+    faces = np.asarray(mesh['faces'], dtype=int)
+    xyz, inverse = np.unique(raw, axis=0, return_inverse=True)
+    inverse = inverse.reshape(-1)
+    indexed = inverse[faces]
+    tri = xyz[indexed]
+    xy = xyz[:,:2]
+    if sites:
+        from scipy.spatial import cKDTree
+        samples = np.asarray([p for site in sites for p in site.get('sample_centers_m', [site['xyz_m']])])
+        distance, closest = cKDTree(samples[:, :2]).query(xy)
+        inside = distance < selection.get('blend_m', 1.75)
+        inside &= abs(xyz[:, 2] - samples[closest, 2]) < band
+    else:
+        inside = abs(xyz[:,2]-selection['reference_z_m']) < band
+    if 'polygon_xy_m' in selection or not sites:
+        polygon = shapely.Polygon(selection['polygon_xy_m'], selection.get('holes_xy_m', []))
+        inside &= shapely.contains_xy(polygon,xy[:,0],xy[:,1])
+    for region in selection.get('preserve_polygons_xy_m',[]):
+        inside &= ~shapely.intersects_xy(shapely.Polygon(region),xy[:,0],xy[:,1])
+    normal = np.cross(tri[:,1]-tri[:,0],tri[:,2]-tri[:,0])
+    candidate = indexed[(normal[:,2]>1e-10) & inside[indexed].any(axis=1)]
+    if not len(candidate):
+        raise ValueError('No upper pavement faces at the selected height')
+    from .surface_audit import TopSurface
+    for surface in measured:
+        ids = np.flatnonzero(inside)
+        inside[ids] &= ~np.isfinite(surface.heights(xy[ids],xyz[ids,2],band))
+    top = pavement if pavement is not None else TopSurface([mesh])
+    centers = xyz[candidate].mean(1)
+    upper = top.heights(centers[:,:2],centers[:,2],band,top=True)
+    exposed = abs(upper-centers[:,2]) < .005
+    candidate = candidate[exposed]
+    if not len(candidate):
+        raise ValueError('Select the exposed pavement at this location')
+    if sites:
+        from scipy.sparse.csgraph import connected_components
+        graph = coo_matrix((np.ones(candidate.size), (candidate.ravel(), np.roll(candidate,1,axis=1).ravel())),
+                           shape=(len(xyz),len(xyz)))
+        _, labels = connected_components(graph, directed=False)
+        centers = centers[exposed]
+        distance, seed = cKDTree(centers).query(samples)
+        if np.any(distance > .01):
+            raise ValueError('Repeat the fold measurement on the selected road mesh')
+        candidate = candidate[np.isin(labels[candidate[:,0]], labels[candidate[seed,0]])]
+    knots, local = np.unique(candidate, return_inverse=True)
+    local = local.reshape(-1,3)
+    edges = np.vstack([local[:,[0,1]],local[:,[1,2]],local[:,[2,0]]])
+    edge, count = np.unique(np.sort(edges,axis=1),axis=0,return_counts=True)
+    free = inside[knots].copy()
+    free[edge[count==1].ravel()] = False
+    if not np.any(free):
+        raise ValueError('Extend the grade repair polygon to include interior pavement vertices')
+    points = xy[knots]
+    matrix,mass = surface_laplacian(points,local)
+    z = xyz[knots,2].copy()
+    rhs = np.zeros(len(knots))
+    profiles = selection.get('source_height_profiles',[])
+    if profiles:
+        radius = selection['profile_support_radius_m']
+        w,target = profile_height_conditions(points,profiles,radius)
+        weights = mass*w/radius**2
+        matrix = matrix+diags(weights)
+        rhs = weights*target
+    z[free] = spsolve(matrix[free][:,free],rhs[free]-matrix[free][:,~free]@z[~free])
+    if not np.isfinite(z).all():
+        raise ValueError('Each pavement component needs a fixed perimeter or a measured profile')
+    delta = z - xyz[knots, 2]
+    change = abs(delta)
+    if sites and change.max() > selection.get('max_change_m', .12):
+        raise ValueError('Review the source grade and fixed edges before a larger height change')
+    _, columns = np.unique(xy, axis=0, return_inverse=True)
+    columns = columns.ravel()
+    moved = knots[free]
+    source = np.full(len(xyz), -1, dtype=int)
+    source[columns[moved]] = np.flatnonzero(free)
+    matched = source[columns]
+    depth = xyz[knots[matched],2] - xyz[:,2]
+    move = (matched >= 0) & (depth >= 0) & (depth <= selection.get('backing_depth_m', .15))
+    xyz[move,2] += delta[matched[move]]
+    return dict(mesh,vertices=xyz[inverse].tolist()), dict(mesh=mesh['id'],vertices=int(free.sum()),
+               max_change_m=float(change.max()),source=selection['evidence'])

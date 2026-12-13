@@ -1,4 +1,4 @@
-"""Apply reviewed ground, constructed-trunk and inferred-paint feedback to a copy."""
+"""Update terrain, tree trunks, and inferred markings on a map copy."""
 import argparse
 import filecmp
 import json
@@ -60,7 +60,8 @@ def configure(source,target,feedback_file,report_file):
     Path(report_file).write_text(json.dumps(dict(source_map=source,map=target,feedback=feedback_file,
         terrain_components=len(terrain),ground=ground,removed_constructed_trunks=removed,
         inferred_paint_components=len(paint),paint_materials={k:v.get_path_name() for k,v in clones.items()},
-        scope='Source-priority ground appearance, source-body clearance for constructed trunks and opacity of unobserved service-road paint. Physical road/terrain meshes, source paint, buildings and navigation retained. Native views and affected driving still require review.'),indent=2)+'\n')
+        scope='Ground materials, trunk clearance, and inferred marking opacity on the original road network. Check '
+              'affected views and routes after import.'),indent=2)+'\n')
 
 
 def main():

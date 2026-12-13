@@ -1,4 +1,4 @@
-"""Install finite source-selected assets using the existing FBX/ENU conventions."""
+"""Install physical dividers in the native map."""
 import argparse
 import json
 import os
@@ -14,7 +14,6 @@ SEMANTIC_FOLDERS = {
 
 
 def semantic_category(folder):
-    """Return the actual CARLA fourth asset-path segment; choices stay in conditions."""
     category = folder[len('Static/'):] if folder.startswith('Static/') else folder
     if category not in SEMANTIC_FOLDERS:
         raise ValueError('Specify an actual CARLA semantic category: '+folder)
@@ -22,7 +21,6 @@ def semantic_category(folder):
 
 
 def relocate_semantics(map_path, reports, categories_file, output):
-    """Move selected saved assets to reviewed semantic folders without reimport."""
     import unreal
     lib, level = unreal.EditorAssetLibrary, unreal.EditorLevelLibrary
     if not level.load_level(map_path):
@@ -65,7 +63,8 @@ def relocate_semantics(map_path, reports, categories_file, output):
         raise RuntimeError('Could not save semantic correction')
     Path(output).write_text(json.dumps(dict(map=map_path,objects=records,
         semantic_changes=changes,conditions=categories_file,source_reports=reports,
-        scope='Existing asset relocation only; source geometry, transforms, materials and collision retained. Runtime semantic pixels are separate.'),indent=2)+'\n')
+        scope='Relocated assets retain their geometry, transforms, materials, and collision settings. Check semantic '
+              'labels in rendered views.'),indent=2)+'\n')
 
 
 def native_material(unreal, folder, name, rgba, two_sided):
@@ -130,7 +129,6 @@ def configure(map_path, manifests, output):
             category = semantic_category(entry.get('semantic_category',entry['semantic_folder']))
             destination = package+'/Static/'+category+'/Observed/'+entry['name']
             if lib.does_asset_exist(destination):
-                # Replace the named source-selected asset in the target map.
                 existing = lib.load_asset(destination)
                 if existing.get_path_name() != mesh.get_path_name():
                     if not lib.delete_asset(destination):
@@ -172,7 +170,7 @@ def configure(map_path, manifests, output):
     if not level.save_current_level():
         raise RuntimeError('Observed asset installation could not be saved')
     Path(output).write_text(json.dumps(dict(map=map_path, objects=records,
-        scope='Source-selected native asset import/save only. Independent reopen, physical clearance and source-camera rendering are separate.'), indent=2)+'\n')
+        scope='Import and save the selected assets. Reload to check physical clearance and camera views.'), indent=2)+'\n')
 
 
 def verify(map_path, installation, output):
@@ -197,7 +195,8 @@ def verify(map_path, installation, output):
             mesh=mesh.get_path_name() if mesh else None, origin_error_cm=error,
             collision=actual_collision, passed=passed))
     report = dict(map=map_path, installation=installation, objects=rows,
-        passed=all(r['passed'] for r in rows), scope='Independent persisted identity, origin, collision profile and visibility flags; actual rendering/driving remain separate.')
+        passed=all(r['passed'] for r in rows), scope='Asset identity, origin, collision profile, and visibility settings after '
+                                                     'reload. Check rendering and driving separately.')
     Path(output).write_text(json.dumps(report, indent=2)+'\n')
     if not report['passed']:
         raise ValueError('Observed asset persistence mismatch')

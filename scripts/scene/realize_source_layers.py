@@ -1,4 +1,4 @@
-"""Realize source building layers and repair measured coarse surface defects."""
+"""Build layered structures and repair coarse surface defects."""
 import argparse
 import json
 from pathlib import Path
@@ -19,7 +19,6 @@ def repair_junctions(coarse):
         if original.is_valid and original.area>0:
             continue
         valid=make_valid(original)
-        # Use convex inferred envelopes containing the supplied source boundaries and endpoints.
         hull=original.convex_hull
         if hull.geom_type!='Polygon' or hull.area<=0:
             raise ValueError(f"Degenerate junction needs source evidence: {junction['id']}")
@@ -35,7 +34,8 @@ def repair_junctions(coarse):
                     inferred_added_surface_m2=hull.difference(valid).area,
                     removed_valid_surface_m2=valid.difference(hull).area,
                     method='Minimum convex envelope of the original inferred SUMO boundary',
-                    scope='Coarse surface inference; lane geometry, permissions and graph unchanged. Fine source surfaces and native support must supersede or verify this envelope.')
+                    scope='Coarse surface estimate with original lane geometry and permissions. Check against detailed '
+                          'observations and native support.')
         junction['boundary']=points
         junction['surface_repair']=record
         records.append(record)

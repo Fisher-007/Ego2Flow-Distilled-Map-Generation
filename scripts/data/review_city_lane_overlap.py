@@ -73,7 +73,7 @@ def main():
               "shared_id_count": sum(len(v)>1 for v in instances.values()),
               "lanes_with_missing_source_height": [key for key,v in observations.items() if not np.isfinite(v["center"][:,2]).all()],
               "co_located_distinct_id_candidates": pairs,
-              "scope": "Cross-log geometry candidates for Agent source ownership review; no automatic lane identity or topology change."}
+              "scope": "Cross-log lane matches for ownership review."}
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2, allow_nan=False)+"\n")
     print({"lanes": len(identities), "co_located_candidates": len(pairs), "report": str(args.output)})

@@ -1,7 +1,4 @@
-"""Align selected native elevation intervals to measured physical support.
-
-Retain the existing polynomial profile outside the selected intervals.
-"""
+"""Align selected native elevation intervals to measured physical support."""
 import argparse,json,shutil
 from pathlib import Path
 from collections import defaultdict
@@ -10,12 +7,6 @@ from lxml import etree
 from scripts.scene.revise_native_heights import retained_profile_interval
 
 def support_change_intervals(samples, changed_keys, road_lengths):
-    """Propose road intervals from contiguous changes within each lane.
-
-    ``changed_keys`` contains (road_id, lane_id, s_m) sample identities.
-    Extend each changed run to its nearest unchanged neighbours, then merge
-    intervals across lanes to match the road's shared elevation profile.
-    """
     changed_keys = set(changed_keys)
     changed_roads = {key[0] for key in changed_keys}
     lanes = defaultdict(list)

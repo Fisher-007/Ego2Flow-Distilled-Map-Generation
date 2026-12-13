@@ -1,0 +1,540 @@
+--- /dev/null
++++ b/Unreal/CarlaUE4/Plugins/Carla/Source/Carla/Traffic/PedestrianHybridBeacon.cpp
+@@ -0,0 +1,333 @@
++#include "Carla.h"
++#include "PedestrianHybridBeacon.h"
++#include "Traffic/TrafficLightBase.h"
++#include "Traffic/TrafficLightGroup.h"
++#include "Vehicle/CarlaWheeledVehicle.h"
++#include "Vehicle/WheeledVehicleAIController.h"
++#include "Walker/WalkerBase.h"
++#include "Components/SceneComponent.h"
++#include "Components/StaticMeshComponent.h"
++#include "Components/BoxComponent.h"
++#include "Materials/MaterialInterface.h"
++#include "EngineUtils.h"
++#include "Engine/World.h"
++#include "Dom/JsonObject.h"
++#include "Serialization/JsonReader.h"
++#include "Serialization/JsonSerializer.h"
++#include <compiler/disable-ue4-macros.h>
++#include <carla/road/Map.h>
++#include <compiler/enable-ue4-macros.h>
++
++namespace
++{
++FVector Vector3(const TArray<TSharedPtr<FJsonValue>>& A)
++{
++  return FVector(A[0]->AsNumber(), A[1]->AsNumber(), A[2]->AsNumber());
++}
++}
++
++APedestrianHybridBeacon::APedestrianHybridBeacon()
++{
++  PrimaryActorTick.bCanEverTick = true;
++  RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
++}
++
++APedestrianHybridBeacon* APedestrianHybridBeacon::CreateForMap(
++    UObject* WorldContextObject, const FTransform& Transform)
++{
++  UWorld* World = WorldContextObject->GetWorld();
++  FActorSpawnParameters Parameters;
++  Parameters.ObjectFlags |= RF_Transactional;
++  Parameters.OverrideLevel = World->GetCurrentLevel();
++  Parameters.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
++  return World->SpawnActor<APedestrianHybridBeacon>(StaticClass(), Transform, Parameters);
++}
++
++bool APedestrianHybridBeacon::InitializeFacility()
++{
++  if (bInitialized) return true;
++  if (Configuration.IsEmpty()) return false;
++  TSharedPtr<FJsonObject> Spec;
++  if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Configuration), Spec))
++    return false;
++
++  TMap<FString, ATrafficLightBase*> Available;
++  for (TActorIterator<ATrafficLightBase> It(GetWorld()); It; ++It)
++    Available.Add(It->GetTrafficLightComponent()->GetSignId(), *It);
++  TArray<FString> Expected;
++  for (const auto& V : Spec->GetArrayField(TEXT("managed_sign_ids")))
++  {
++    const FString Id = V->AsString();
++    if (!Available.Contains(Id) || !Available[Id]->GetTrafficLightComponent()->GetController() ||
++        !Available[Id]->GetTrafficLightComponent()->GetGroup())
++      return false;
++    Expected.Add(Id);
++  }
++  const TArray<TSharedPtr<FJsonValue>>* Filters = nullptr;
++  Spec->TryGetArrayField(TEXT("source_approach_filters"), Filters);
++  if (Filters)
++  {
++    for (const auto& Value : *Filters)
++    {
++      const FString Id = Value->AsObject()->GetStringField(TEXT("signal_id"));
++      if (!Available.Contains(Id)) return false;
++      auto* Component = Available[Id]->GetTrafficLightComponent();
++      if (!Component->SourceApproachMap || Component->GetEffectTriggerVolume().Num() == 0)
++        return false;
++    }
++  }
++  if (Filters)
++  {
++    for (const auto& Value : *Filters)
++    {
++      const auto Filter = Value->AsObject();
++      const FString Id = Filter->GetStringField(TEXT("signal_id"));
++      auto* Component = Available[Id]->GetTrafficLightComponent();
++      TArray<FIntVector> LaneKeys;
++      for (const auto& LaneValue : Filter->GetArrayField(TEXT("source_lane_keys")))
++      {
++        const auto& Lane = LaneValue->AsArray();
++        const FIntVector Key(Lane[0]->AsNumber(), Lane[1]->AsNumber(), Lane[2]->AsNumber());
++        const auto NativeLane = Component->SourceApproachMap->GetWaypoint(Key.X, Key.Z, 0.00001);
++        check(NativeLane && NativeLane->section_id == Key.Y &&
++            Component->SourceApproachMap->GetLane(*NativeLane).GetType() == cr::Lane::LaneType::Driving);
++        LaneKeys.AddUnique(Key);
++      }
++      Component->bFilterSourceApproach = true;
++      Component->SourceApproachMinimumDot = FMath::Cos(FMath::DegreesToRadians(
++          Filter->GetNumberField(TEXT("maximum_heading_degrees"))));
++      Component->SourceApproachUpstreamMeters = Filter->GetNumberField(TEXT("upstream_m"));
++      for (auto* Box : Component->GetEffectTriggerVolume())
++        Component->SourceApproachLanes.Add(Box, LaneKeys);
++      UE_LOG(LogCarla, Log, TEXT("PHB configured ordinary source filter %s, %d existing boxes, %d lane keys"),
++          *Id, Component->GetEffectTriggerVolume().Num(), LaneKeys.Num());
++    }
++  }
++  for (const FString& Id : Expected)
++  {
++    ATrafficLightBase* Light = Available[Id];
++    Lights.Add(Light);
++    Light->SetActorHiddenInGame(true);
++    ATrafficLightGroup* Group = Light->GetTrafficLightComponent()->GetGroup();
++    Groups.AddUnique(Group);
++    Group->SetPedestrianHybridBeacon(this);
++    TArray<UStaticMeshComponent*> Meshes;
++    Light->GetComponents<UStaticMeshComponent>(Meshes);
++    for (auto* Mesh : Meshes)
++    {
++      Mesh->SetVisibility(false, true);
++      Mesh->SetHiddenInGame(true, true);
++      Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
++    }
++    TArray<UBoxComponent*> OldBoxes;
++    Light->GetComponents<UBoxComponent>(OldBoxes);
++    for (auto* Box : OldBoxes)
++    {
++      Box->SetGenerateOverlapEvents(false);
++      Box->SetCollisionEnabled(ECollisionEnabled::NoCollision);
++    }
++  }
++  for (const auto& Value : Spec->GetArrayField(TEXT("lane_triggers")))
++  {
++    const auto T = Value->AsObject();
++    auto* Component = Available[T->GetStringField(TEXT("signal_id"))]->GetTrafficLightComponent();
++    const FVector Location = Vector3(T->GetArrayField(TEXT("center_cm")));
++    const FVector Extent = Vector3(T->GetArrayField(TEXT("extent_cm")));
++    TArray<FIntVector> SourceLaneKeys;
++    for (const auto& Link : T->GetArrayField(TEXT("source_geometry_chain")))
++    {
++      const auto& Pair = Link->AsArray();
++      const auto NativeLane = Component->SourceApproachMap->GetWaypoint(
++          FCString::Atoi(*Pair[0]->AsString()), Pair[1]->AsNumber(), 0.00001);
++      check(NativeLane);
++      SourceLaneKeys.AddUnique(FIntVector(
++          NativeLane->road_id, NativeLane->section_id, NativeLane->lane_id));
++    }
++    Component->GenerateTrafficLightBox(FTransform(
++        FRotator(0.f, T->GetNumberField(TEXT("yaw_deg")), 0.f), Location), Extent, SourceLaneKeys);
++  }
++  for (const auto& Value : Spec->GetArrayField(TEXT("approaches")))
++  {
++    const auto A = Value->AsObject();
++    FApproach Approach;
++    for (const auto& Id : A->GetArrayField(TEXT("signal_ids")))
++      Approach.Signs.Add(Id->AsString());
++    Approach.StopPoint = Vector3(A->GetArrayField(TEXT("stop_point_cm")));
++    Approach.Direction = Vector3(A->GetArrayField(TEXT("direction"))).GetSafeNormal2D();
++    Approaches.Add(Approach);
++  }
++  for (const auto& P : Spec->GetArrayField(TEXT("crossing_polygon_cm")))
++  {
++    const auto& XY = P->AsArray();
++    Crossing.Add(FVector2D(XY[0]->AsNumber(), XY[1]->AsNumber()));
++  }
++  MinWalkerZ = Spec->GetNumberField(TEXT("walker_min_z_cm"));
++  MaxWalkerZ = Spec->GetNumberField(TEXT("walker_max_z_cm"));
++  const auto Times = Spec->GetArrayField(TEXT("phase_seconds"));
++  for (int32 I = 0; I < 4; ++I) Durations[I] = Times[I]->AsNumber();
++  FlashHalfPeriod = Spec->GetNumberField(TEXT("flash_half_period_s"));
++  RequiredStopSeconds = Spec->GetNumberField(TEXT("stop_dwell_s"));
++  StopWindowCm = Spec->GetNumberField(TEXT("stop_window_cm"));
++  for (const auto& Value : Spec->GetArrayField(TEXT("heads")))
++  {
++    const auto H = Value->AsObject();
++    const FString ActorName = H->GetStringField(TEXT("actor_name"));
++    const FString ComponentName = H->GetStringField(TEXT("component_name"));
++    FHead Head;
++    for (TActorIterator<AActor> It(GetWorld()); It; ++It)
++    {
++      if (It->GetName() != ActorName) continue;
++      TArray<UStaticMeshComponent*> Meshes;
++      It->GetComponents<UStaticMeshComponent>(Meshes);
++      for (auto* M : Meshes) if (M->GetName() == ComponentName) Head.Mesh = M;
++      break;
++    }
++    checkf(Head.Mesh.IsValid(), TEXT("PHB head missing: %s.%s"), *ActorName, *ComponentName);
++    for (const auto& S : H->GetArrayField(TEXT("slots_red_left_red_right_amber")))
++    {
++      const int32 Slot = S->AsNumber();
++      Head.Slots.Add(Slot);
++      Head.Dark.Add(Head.Mesh->GetMaterial(Slot));
++    }
++    Head.Red = LoadObject<UMaterialInterface>(nullptr, *H->GetStringField(TEXT("red_material")));
++    Head.Amber = LoadObject<UMaterialInterface>(nullptr, *H->GetStringField(TEXT("amber_material")));
++    check(Head.Red && Head.Amber && Head.Slots.Num() == 3);
++    MaterialReferences.Append(Head.Dark);
++    MaterialReferences.Add(Head.Red);
++    MaterialReferences.Add(Head.Amber);
++    Heads.Add(Head);
++  }
++  bInitialized = true;
++  ResetBeacon();
++  UE_LOG(LogCarla, Log, TEXT("PHB initialized %s, %d signs, %d approaches, %d heads; idle dark"),
++      *GetName(), Lights.Num(), Approaches.Num(), Heads.Num());
++  return true;
++}
++
++bool APedestrianHybridBeacon::RequestCrossing()
++{
++  if (!InitializeFacility() || Phase != 0) return false;
++  for (const auto& Group : Groups) if (Group->IsFrozen()) return false;
++  Phase = 1;
++  PhaseSeconds = CycleSeconds = 0.f;
++  Stops.Empty();
++  ApplyOutputs(0.f);
++  UE_LOG(LogCarla, Log, TEXT("PHB explicit pedestrian request %s"), *GetName());
++  return true;
++}
++
++void APedestrianHybridBeacon::ResetBeacon()
++{
++  Phase = 0;
++  PhaseSeconds = CycleSeconds = 0.f;
++  Stops.Empty();
++  if (bInitialized) ApplyOutputs(0.f);
++}
++
++FString APedestrianHybridBeacon::GetPhaseName() const
++{
++  const TCHAR* Names[] = {TEXT("dark"), TEXT("flashing_yellow"), TEXT("steady_yellow"),
++      TEXT("steady_red"), TEXT("alternating_red")};
++  return Names[Phase];
++}
++
++bool APedestrianHybridBeacon::CrossingOccupied() const
++{
++  for (TActorIterator<AWalkerBase> It(GetWorld()); It; ++It)
++  {
++    const FVector P = It->GetActorLocation();
++    if (P.Z < MinWalkerZ || P.Z > MaxWalkerZ) continue;
++    bool Inside = false;
++    for (int32 I = 0, J = Crossing.Num()-1; I < Crossing.Num(); J = I++)
++    {
++      const auto A = Crossing[I], B = Crossing[J];
++      if (((A.Y > P.Y) != (B.Y > P.Y)) &&
++          P.X < (B.X-A.X)*(P.Y-A.Y)/(B.Y-A.Y)+A.X) Inside = !Inside;
++    }
++    if (Inside) return true;
++  }
++  return false;
++}
++
++void APedestrianHybridBeacon::Tick(float DeltaSeconds)
++{
++  Super::Tick(DeltaSeconds);
++  if (!InitializeFacility()) return;
++  for (const auto& Group : Groups) if (Group->IsFrozen()) return;
++  if (Phase != 0)
++  {
++    PhaseSeconds += DeltaSeconds;
++    CycleSeconds += DeltaSeconds;
++    if (PhaseSeconds >= Durations[Phase-1] && (Phase != 4 || !CrossingOccupied()))
++    {
++      Phase = (Phase+1) % 5;
++      PhaseSeconds = 0.f;
++      if (Phase == 0) { CycleSeconds = 0.f; Stops.Empty(); }
++      UE_LOG(LogCarla, Log, TEXT("PHB %s phase %s"), *GetName(), *GetPhaseName());
++    }
++  }
++  ApplyOutputs(DeltaSeconds);
++}
++
++void APedestrianHybridBeacon::ApplyOutputs(float DeltaSeconds)
++{
++  const bool Pulse = (FMath::FloorToInt(PhaseSeconds / FlashHalfPeriod) % 2) == 0;
++  for (auto& H : Heads)
++  {
++    const bool On[] = {Phase == 3 || (Phase == 4 && Pulse),
++        Phase == 3 || (Phase == 4 && !Pulse), Phase == 2 || (Phase == 1 && Pulse)};
++    for (int32 I = 0; I < 3; ++I)
++    {
++      UMaterialInterface* M = On[I] ? (I == 2 ? H.Amber : H.Red) : H.Dark[I];
++      if (H.Mesh->GetMaterial(H.Slots[I]) != M) H.Mesh->SetMaterial(H.Slots[I], M);
++    }
++  }
++  TMap<ATrafficLightBase*, int32> Controlled;
++  for (const auto& Weak : Lights)
++  {
++    ATrafficLightBase* Light = Weak.Get();
++    auto* Component = Light->GetTrafficLightComponent();
++    const FString Id = Component->GetSignId();
++    int32 ApproachIndex = INDEX_NONE;
++    for (int32 I = 0; I < Approaches.Num(); ++I)
++      if (Approaches[I].Signs.Contains(Id)) ApproachIndex = I;
++    ETrafficLightState State = ETrafficLightState::Off;
++    if (ApproachIndex != INDEX_NONE)
++    {
++      Controlled.Add(Light, ApproachIndex);
++      if (Phase >= 3) State = ETrafficLightState::Red;
++      else if (Phase == 2 || (Phase == 1 && Pulse)) State = ETrafficLightState::Yellow;
++    }
++    auto* Controller = Component->GetController();
++    if (Component->GetLightState() != State) Controller->SetTrafficLightsState(State);
++    Controller->SetElapsedTime(CycleSeconds);
++  }
++
++  const bool Occupied = Phase >= 3 && CrossingOccupied();
++  TSet<TWeakObjectPtr<ACarlaWheeledVehicle>> Present;
++  for (TActorIterator<ACarlaWheeledVehicle> It(GetWorld()); It; ++It)
++  {
++    auto* AI = Cast<AWheeledVehicleAIController>(It->GetController());
++    if (!AI || !Controlled.Contains(AI->GetTrafficLight())) continue;
++    ACarlaWheeledVehicle* Vehicle = *It;
++    Present.Add(Vehicle);
++    FStop& Stop = Stops.FindOrAdd(Vehicle);
++    const auto& A = Approaches[Controlled[AI->GetTrafficLight()]];
++    const FTransform Box = Vehicle->GetVehicleBoundingBox()->GetComponentTransform();
++    const FVector Extent = Vehicle->GetVehicleBoundingBoxExtent();
++    const float Radius = FMath::Abs(FVector::DotProduct(Box.GetUnitAxis(EAxis::X), A.Direction))*Extent.X
++        + FMath::Abs(FVector::DotProduct(Box.GetUnitAxis(EAxis::Y), A.Direction))*Extent.Y;
++    const float Front = FVector::DotProduct(Box.GetLocation()-A.StopPoint, A.Direction)+Radius;
++    if (Phase == 4 && Occupied && Front <= 20.f) Stop.Permitted = false;
++    if (Phase >= 3 && Front >= -StopWindowCm && Front <= 20.f)
++    {
++      if (Vehicle->GetVelocity().Size() <= StopSpeedCmS) Stop.Seconds += DeltaSeconds;
++      else if (!Stop.Permitted) Stop.Seconds = 0.f;
++      if (Phase == 4 && Stop.Seconds >= RequiredStopSeconds && !Occupied) Stop.Permitted = true;
++    }
++    const bool MustStop = Front <= 20.f && (Phase == 3 || (Phase == 4 && !Stop.Permitted));
++    AI->SetTrafficLightState(MustStop ? ETrafficLightState::Red : ETrafficLightState::Green);
++  }
++  for (auto It = Stops.CreateIterator(); It; ++It)
++    if (!It.Key().IsValid() || !Present.Contains(It.Key())) It.RemoveCurrent();
++}
+--- /dev/null
++++ b/Unreal/CarlaUE4/Plugins/Carla/Source/Carla/Traffic/PedestrianHybridBeacon.h
+@@ -0,0 +1,77 @@
++#pragma once
++
++#include "CoreMinimal.h"
++#include "GameFramework/Actor.h"
++#include "PedestrianHybridBeacon.generated.h"
++
++class ATrafficLightBase;
++class ATrafficLightGroup;
++class ACarlaWheeledVehicle;
++class UStaticMeshComponent;
++class UMaterialInterface;
++
++UCLASS()
++class CARLA_API APedestrianHybridBeacon : public AActor
++{
++  GENERATED_BODY()
++public:
++  APedestrianHybridBeacon();
++  UFUNCTION(BlueprintCallable, Category="Pedestrian Hybrid Beacon")
++  static APedestrianHybridBeacon* CreateForMap(UObject* WorldContextObject,
++      const FTransform& Transform);
++  UPROPERTY(EditAnywhere, BlueprintReadWrite, Category="Pedestrian Hybrid Beacon")
++  FString Configuration;
++
++  UFUNCTION(BlueprintCallable, Category="Pedestrian Hybrid Beacon")
++  bool RequestCrossing();
++  UFUNCTION(BlueprintCallable, Category="Pedestrian Hybrid Beacon")
++  void ResetBeacon();
++  UFUNCTION(BlueprintPure, Category="Pedestrian Hybrid Beacon")
++  FString GetPhaseName() const;
++
++protected:
++  virtual void Tick(float DeltaSeconds) override;
++
++private:
++  struct FApproach
++  {
++    TArray<FString> Signs;
++    FVector StopPoint;
++    FVector Direction;
++  };
++  struct FHead
++  {
++    TWeakObjectPtr<UStaticMeshComponent> Mesh;
++    TArray<int32> Slots;
++    TArray<UMaterialInterface*> Dark;
++    UMaterialInterface* Red = nullptr;
++    UMaterialInterface* Amber = nullptr;
++  };
++  struct FStop
++  {
++    float Seconds = 0.f;
++    bool Permitted = false;
++  };
++  bool InitializeFacility();
++  bool CrossingOccupied() const;
++  void ApplyOutputs(float DeltaSeconds);
++  bool bInitialized = false;
++  int32 Phase = 0;
++  float PhaseSeconds = 0.f;
++  float CycleSeconds = 0.f;
++  float Durations[4] = {4.f, 3.f, 6.f, 18.f};
++  float FlashHalfPeriod = .5f;
++  float RequiredStopSeconds = 1.f;
++  float StopSpeedCmS = 10.f;
++  float StopWindowCm = 1500.f;
++  float MinWalkerZ = 0.f;
++  float MaxWalkerZ = 0.f;
++  TArray<FVector2D> Crossing;
++  TArray<FApproach> Approaches;
++  TArray<TWeakObjectPtr<ATrafficLightBase>> Lights;
++  TArray<TWeakObjectPtr<ATrafficLightGroup>> Groups;
++  TArray<FHead> Heads;
++  UPROPERTY(Transient)
++  TArray<UMaterialInterface*> MaterialReferences;
++  TMap<TWeakObjectPtr<ACarlaWheeledVehicle>, FStop> Stops;
++};
+--- a/Unreal/CarlaUE4/Plugins/Carla/Source/Carla/Traffic/TrafficLightBase.cpp
++++ b/Unreal/CarlaUE4/Plugins/Carla/Source/Carla/Traffic/TrafficLightBase.cpp
+@@ -6,6 +6,9 @@
+
+ #include "Carla.h"
+ #include "TrafficLightBase.h"
++#include "TrafficLightGroup.h"
++#include "PedestrianHybridBeacon.h"
++#include "carla/rpc/TrafficLightState.h"
+ #include "Carla/Game/CarlaStatics.h"
+ #include "Vehicle/CarlaWheeledVehicle.h"
+ #include "Vehicle/WheeledVehicleAIController.h"
+@@ -63,6 +66,15 @@
+
+ void ATrafficLightBase::SetTrafficLightState(const ETrafficLightState InState)
+ {
++  if (static_cast<uint8>(InState) == static_cast<uint8>(carla::rpc::TrafficLightState::Unknown) && TrafficLightComponent)
++  {
++    auto* Group = TrafficLightComponent->GetGroup();
++    if (Group && Group->GetPedestrianHybridBeacon())
++    {
++      Group->GetPedestrianHybridBeacon()->RequestCrossing();
++      return;
++    }
++  }
+   if(TrafficLightComponent)
+   {
+     TrafficLightComponent->SetLightState(InState);
+--- a/Unreal/CarlaUE4/Plugins/Carla/Source/Carla/Traffic/TrafficLightComponent.cpp
++++ b/Unreal/CarlaUE4/Plugins/Carla/Source/Carla/Traffic/TrafficLightComponent.cpp
+@@ -177,7 +177,10 @@
+     if (Controller != nullptr && (!bFilterSourceApproach ||
+         Controller->GetTrafficLight() == Cast<ATrafficLightBase>(GetOwner())))
+     {
+-      Controller->SetTrafficLightState(LightState);
++      const bool IsPHB = TrafficLightController && TrafficLightController->GetGroup()
++          && TrafficLightController->GetGroup()->GetPedestrianHybridBeacon();
++      if (!IsPHB || Controller->GetTrafficLight() == GetOwner())
++        Controller->SetTrafficLightState(LightState);
+     }
+   }
+ }
+@@ -288,8 +291,13 @@
+         UE_LOG(LogCarla, Log, TEXT("Source approach release signal %s vehicle %s"),
+             *GetSignId(), *Vehicle->GetName());
+       }
+-      VehicleController->SetTrafficLightState(ETrafficLightState::Green);
+-      VehicleController->SetTrafficLight(nullptr);
++      const bool IsPHB = TrafficLightController && TrafficLightController->GetGroup()
++          && TrafficLightController->GetGroup()->GetPedestrianHybridBeacon();
++      if (!IsPHB || VehicleController->GetTrafficLight() == GetOwner())
++      {
++        VehicleController->SetTrafficLightState(ETrafficLightState::Green);
++        VehicleController->SetTrafficLight(nullptr);
++      }
+       Vehicles.Remove(VehicleController);
+     }
+   }
+--- a/Unreal/CarlaUE4/Plugins/Carla/Source/Carla/Traffic/TrafficLightComponent.h
++++ b/Unreal/CarlaUE4/Plugins/Carla/Source/Carla/Traffic/TrafficLightComponent.h
+@@ -73,6 +73,7 @@
+ private:
+
+   friend ATrafficLightManager;
++  friend class APedestrianHybridBeacon;
+
+   void GenerateTrafficLightBox(
+       const FTransform BoxTransform,
+--- a/Unreal/CarlaUE4/Plugins/Carla/Source/Carla/Traffic/TrafficLightGroup.cpp
++++ b/Unreal/CarlaUE4/Plugins/Carla/Source/Carla/Traffic/TrafficLightGroup.cpp
+@@ -7,6 +7,7 @@
+ #include "Carla.h"
+ #include "Carla/Game/CarlaStatics.h"
+ #include "TrafficLightGroup.h"
++#include "PedestrianHybridBeacon.h"
+
+
+ // Sets default values
+@@ -30,6 +31,7 @@
+
+ void ATrafficLightGroup::ResetGroup()
+ {
++  if (PedestrianHybridBeacon) { PedestrianHybridBeacon->ResetBeacon(); return; }
+   for(auto * Controller : Controllers)
+   {
+     Controller->ResetState();
+@@ -44,6 +46,7 @@
+ {
+   TRACE_CPUPROFILER_EVENT_SCOPE(ATrafficLightGroup::Tick);
+   Super::Tick(DeltaTime);
++  if (PedestrianHybridBeacon) return;
+
+   // Do not update if the replayer is replaying
+   auto* Episode = UCarlaStatics::GetCurrentEpisode(GetWorld());
+--- a/Unreal/CarlaUE4/Plugins/Carla/Source/Carla/Traffic/TrafficLightGroup.h
++++ b/Unreal/CarlaUE4/Plugins/Carla/Source/Carla/Traffic/TrafficLightGroup.h
+@@ -14,6 +14,7 @@
+ #include "TrafficLightGroup.generated.h"
+
+ class ATrafficLightManager;
++class APedestrianHybridBeacon;
+
+ /// Class which implements the state changing of traffic lights
+ UCLASS()
+@@ -46,6 +47,9 @@
+   UFUNCTION(Category = "Traffic Group", BlueprintCallable)
+   void AddController(UTrafficLightController* Controller);
+
++  void SetPedestrianHybridBeacon(APedestrianHybridBeacon* Value) { PedestrianHybridBeacon = Value; }
++  APedestrianHybridBeacon* GetPedestrianHybridBeacon() const { return PedestrianHybridBeacon; }
++
+ protected:
+   // Called every frame
+   virtual void Tick(float DeltaTime) override;
+@@ -53,6 +57,9 @@
+ private:
+
+   friend ATrafficLightManager;
++
++  UPROPERTY(Transient)
++  APedestrianHybridBeacon* PedestrianHybridBeacon = nullptr;
+
+   UPROPERTY(Category = "Traffic Group", VisibleDefaultsOnly, BlueprintReadOnly, meta = (AllowPrivateAccess = "true"))
+   USceneComponent *SceneComponent;

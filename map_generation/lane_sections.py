@@ -1,8 +1,4 @@
-"""Compile source lane boundaries into shared OpenDRIVE cross sections.
-
-SciPy fits reference curves and profiles; scenariogeneration writes lane
-widths, offsets, and markings.
-"""
+"""Compile source lane boundaries into shared OpenDRIVE cross sections."""
 import math
 import numpy as np
 from scipy.interpolate import PchipInterpolator
@@ -34,9 +30,6 @@ def intersect_boundary(line, origin, normal):
 
 
 def marking_pattern(value, side):
-    # Official av2.rendering.map defines compound names relative to the
-    # observed lane side. Convert to global positive-t/negative-t stripes
-    # before comparing reciprocal records on the same physical boundary.
     if value in ('SOLID_DASH_YELLOW','DASH_SOLID_YELLOW'):
         solid_left=(value=='SOLID_DASH_YELLOW')==(side=='right')
         return ('SOLID','DASH','YELLOW') if solid_left else ('DASH','SOLID','YELLOW')
@@ -72,7 +65,6 @@ def polynomial_rows(stations, values):
 
 
 def reference_station(geometry, point):
-    """Locate a source boundary event on the exact common reference curve."""
     point=np.asarray(point)[:2]
     if not hasattr(geometry,'projection_samples'):
         grid=np.linspace(0,geometry.length,max(3,math.ceil(geometry.length)+1))
@@ -85,11 +77,6 @@ def reference_station(geometry, point):
 
 
 def common_source_interval(lanes, limits=None, requested_interval=None):
-    """Use the intersection of supplied source caps and retained native spans.
-
-    Junction movements retain the short end tails. No source path is removed.
-    Limits are cumulative centerline chord stations for each lane chain.
-    """
     geometry=fit_lane(lanes[len(lanes)//2],1.)[0];starts=[];ends=[]
     for i,lane in enumerate(lanes):
         center=LineString(lane['centerline'])
@@ -129,12 +116,6 @@ def marking_at(profile, station):
 
 
 def compile_section(lanes, road_id=1, margin=8., spacing=.1, interval=None, center_mode='source'):
-    """Lanes are ordered left to right, with source reciprocal neighbors.
-
-    Compile the supplied common interval; road-end graph connections belong to
-    the network assembly step. Actual source meshes retain their boundary Z;
-    stock CARLA navigation uses the common reference elevation.
-    """
     for left,right in zip(lanes, lanes[1:]):
         if left.get('right_neighbor') != right['id'] or right.get('left_neighbor') != left['id']:
             raise ValueError('Lane order lacks reciprocal source neighbor evidence')
@@ -149,7 +130,6 @@ def compile_section(lanes, road_id=1, margin=8., spacing=.1, interval=None, cent
         if len(a)!=len(b) or any(marking_pattern(x['type'],'right')!=marking_pattern(y['type'],'left') or abs(x['s_m']-y['s_m'])>.02 for x,y in zip(a,b)):
             raise ValueError('Shared source marking profiles disagree')
     stations = np.linspace(start,end,max(3,math.ceil((end-start)/spacing)+1))
-    # Include measured boundary stations to preserve taper and cap corners.
     events=sorted({reference_station(geometry,p) for lane in lanes for side in ['left_boundary','right_boundary'] for p in lane[side]})
     stations=np.unique(np.r_[stations,[s for s in events if start<s<end],geometry.knots[(geometry.knots>start)&(geometry.knots<end)]])
     stations=stations[np.r_[True,np.diff(stations)>1e-6]]
@@ -167,9 +147,6 @@ def compile_section(lanes, road_id=1, margin=8., spacing=.1, interval=None, cent
         if np.any(widths <= 0):
             raise ValueError('Source cross section changes lane order')
         center_hits=[intersect_boundary(c,origin,normal) for c in centers]
-        # AV2's longitudinal ladder midpoint differs slightly from a normal
-        # boundary midpoint on tapering roads. Preserve its center paths while
-        # minimizing the largest boundary displacement in the native road.
         signs=(-1.)**np.arange(len(lanes)+1);bias=np.zeros(len(lanes)+1)
         for i,hit in enumerate(center_hits):bias[i+1]=2*hit[0]-bias[i]
         targets=signs*(offsets-bias)
@@ -215,7 +192,6 @@ def compile_section(lanes, road_id=1, margin=8., spacing=.1, interval=None, cent
 
 
 def surface_meshes(section):
-    """Use the measured cross-section boundary heights for physical lane faces."""
     meshes=[]
     for i,lane in enumerate(section['source_lanes']):
         vertices=[]
